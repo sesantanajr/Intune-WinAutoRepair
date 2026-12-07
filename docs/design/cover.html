@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Intune-WinAutoRepair — Capa</title>
+<!--
+  Capa do repositório Intune-WinAutoRepair (1280x640 CSS px).
+  Autocontido: sem fontes ou recursos externos (apenas SVG inline).
+  Renderização (exemplo):
+    chrome-headless-shell --headless --no-sandbox --disable-gpu --hide-scrollbars \
+      --force-device-scale-factor=2 --window-size=1280,640 \
+      --screenshot=docs/images/cover.png file:///.../docs/design/cover.html
+-->
+<style>
+  :root{
+    --bg0:#050b1f; --bg1:#0a1f4d; --bg2:#0b4fb3;
+    --blue:#3ea6ff; --cyan:#5fe1ff; --green:#4ade80; --amber:#fbbf24;
+    --text:#f3f7ff; --muted:#a9bddf; --soft:#7f97c2;
+    --sans:"Segoe UI Variable Display","Segoe UI","Noto Sans","DejaVu Sans",sans-serif;
+    --display:"Segoe UI Variable Display","Segoe UI","Noto Sans Display","Noto Sans","DejaVu Sans",sans-serif;
+    --mono:"Cascadia Mono","Consolas","Noto Sans Mono","DejaVu Sans Mono",monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{width:1280px;height:640px;overflow:hidden;background:var(--bg0)}
+  body{font-family:var(--sans);color:var(--text);-webkit-font-smoothing:antialiased}
+
+  .canvas{
+    position:relative;width:1280px;height:640px;overflow:hidden;
+    background:
+      radial-gradient(900px 520px at 88% 18%, rgba(30,120,255,.55), transparent 60%),
+      radial-gradient(700px 480px at 70% 110%, rgba(0,190,255,.28), transparent 60%),
+      radial-gradient(620px 420px at -5% -10%, rgba(70,90,255,.30), transparent 60%),
+      linear-gradient(135deg, var(--bg0) 0%, var(--bg1) 48%, #0b3a8c 78%, var(--bg2) 100%);
+  }
+  /* grade sutil */
+  .grid{
+    position:absolute;inset:0;
+    background-image:
+      linear-gradient(rgba(140,180,255,.07) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(140,180,255,.07) 1px, transparent 1px);
+    background-size:40px 40px;
+    -webkit-mask-image:radial-gradient(1000px 640px at 70% 40%, #000 25%, transparent 80%);
+            mask-image:radial-gradient(1000px 640px at 70% 40%, #000 25%, transparent 80%);
+  }
+  /* ondas estilo Windows 11 (bloom) */
+  .bloom{position:absolute;right:-180px;top:-140px;width:900px;height:900px;opacity:.55}
+  .noise{position:absolute;inset:0;opacity:.05;mix-blend-mode:overlay}
+
+  .safe{position:absolute;inset:56px;display:flex;gap:28px}
+
+  /* ---------- coluna esquerda ---------- */
+  .left{width:628px;display:flex;flex-direction:column}
+  .main{margin:auto 0;padding-bottom:6px}
+  .brand{display:flex;align-items:center;gap:14px}
+  .tiles{display:grid;grid-template-columns:repeat(2,14px);gap:3px;transform:perspective(200px) rotateY(-12deg)}
+  .tiles i{width:14px;height:14px;border-radius:3px;display:block}
+  .tiles i:nth-child(1){background:linear-gradient(135deg,#7cc4ff,#2f8bff)}
+  .tiles i:nth-child(2){background:linear-gradient(135deg,#5fe1ff,#1ea0ff)}
+  .tiles i:nth-child(3){background:linear-gradient(135deg,#3b82f6,#1d4ed8)}
+  .tiles i:nth-child(4){background:linear-gradient(135deg,#38bdf8,#0369a1)}
+  .eyebrow{
+    font-size:13px;letter-spacing:.14em;text-transform:uppercase;font-weight:700;color:#bfe0ff;
+  }
+  .badge{
+    margin-left:auto;font-size:12px;font-weight:700;color:#d6ecff;padding:5px 11px;border-radius:999px;
+    background:rgba(62,166,255,.14);border:1px solid rgba(120,190,255,.35);
+  }
+  h1{
+    font-family:var(--display);font-weight:700;font-size:60px;line-height:1.02;
+    letter-spacing:-.025em;white-space:nowrap;
+  }
+  h1 .a{color:#fff}
+  h1 .b{
+    background:linear-gradient(90deg,#8fd0ff 0%,#4fb3ff 45%,#5fe1ff 100%);
+    -webkit-background-clip:text;background-clip:text;color:transparent;
+  }
+  .tagline{margin-top:22px;font-size:26px;line-height:1.28;font-weight:700;color:#eaf2ff;max-width:600px}
+  .sub{margin-top:16px;font-size:15.5px;line-height:1.5;color:var(--muted);white-space:nowrap}
+  .sub b{color:#d4e6ff;font-weight:700}
+  .sub .dot{color:#4fb3ff;padding:0 5px}
+
+  .chips{margin-top:30px;display:flex;flex-wrap:wrap;gap:10px;max-width:628px}
+  .chip{
+    display:inline-flex;align-items:center;gap:8px;height:34px;padding:0 14px 0 11px;border-radius:999px;
+    font-size:14px;font-weight:700;color:#e8f3ff;
+    background:linear-gradient(180deg,rgba(255,255,255,.10),rgba(255,255,255,.04));
+    border:1px solid rgba(160,205,255,.28);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.12), 0 6px 18px rgba(0,10,40,.25);
+  }
+  .chip svg{width:16px;height:16px;flex:none}
+  .chip code{font-family:var(--mono);font-size:13px;font-weight:700}
+
+  .footer{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--soft)}
+  .footer svg{width:18px;height:18px;fill:#9fb6dd}
+  .footer .url{color:#cfe2ff;font-weight:700;letter-spacing:.01em}
+  .footer .sep{opacity:.5}
+
+  /* ---------- coluna direita ---------- */
+  .right{position:relative;flex:1;display:flex;align-items:center;justify-content:center}
+  .stage{position:relative;width:512px;margin-top:-4px}
+  .glow{
+    position:absolute;width:420px;height:420px;border-radius:50%;
+    background:radial-gradient(circle, rgba(62,166,255,.45), transparent 65%);filter:blur(10px);
+    left:50%;top:50%;transform:translate(-50%,-50%);
+  }
+  .card-back{
+    position:absolute;inset:22px -6px -22px 34px;border-radius:16px;
+    background:linear-gradient(160deg,rgba(255,255,255,.10),rgba(255,255,255,.02));
+    border:1px solid rgba(255,255,255,.10);transform:rotate(4deg);
+  }
+  .card{
+    position:relative;width:512px;border-radius:16px;overflow:hidden;
+    background:linear-gradient(165deg,rgba(22,36,74,.82),rgba(8,16,40,.88));
+    border:1px solid rgba(150,195,255,.30);
+    box-shadow:0 30px 70px rgba(0,5,25,.6), 0 0 0 1px rgba(0,0,0,.25), inset 0 1px 0 rgba(255,255,255,.14);
+    backdrop-filter:blur(18px);
+  }
+  .titlebar{
+    display:flex;align-items:center;gap:10px;height:40px;padding:0 0 0 14px;
+    background:linear-gradient(180deg,rgba(255,255,255,.08),rgba(255,255,255,.03));
+    border-bottom:1px solid rgba(150,195,255,.16);font-size:12.5px;color:#cfe0fb;
+  }
+  .titlebar .ico{width:16px;height:16px}
+  .titlebar .t{font-weight:700}
+  .titlebar .t span{color:#8ea6cf;font-weight:400}
+  .winctl{margin-left:auto;display:flex;height:100%}
+  .winctl div{width:42px;display:flex;align-items:center;justify-content:center}
+  .winctl svg{width:10px;height:10px;stroke:#b9cbe9;stroke-width:1.2;fill:none}
+  .winctl .x{background:rgba(232,17,35,.85)}
+  .winctl .x svg{stroke:#fff}
+
+  .toolbar{
+    display:flex;gap:8px;align-items:center;padding:9px 14px;font-size:11.5px;color:#9fb5da;
+    border-bottom:1px solid rgba(150,195,255,.10);
+  }
+  .pill{padding:2px 8px;border-radius:6px;background:rgba(62,166,255,.15);color:#bfe0ff;font-weight:700;border:1px solid rgba(62,166,255,.3)}
+  .pill.sys{background:rgba(74,222,128,.12);color:#a7f3c4;border-color:rgba(74,222,128,.32)}
+  .toolbar .path{margin-left:auto;font-family:var(--mono);font-size:10.5px;color:#7f97c2}
+
+  .log{padding:12px 0 6px;font-family:var(--mono);font-size:12.4px;line-height:1.4}
+  .row{display:flex;align-items:center;gap:10px;padding:3.5px 14px;white-space:nowrap}
+  .row .ts{color:#6fb6ff}
+  .row .msg{color:#e3ecfb;overflow:hidden;text-overflow:ellipsis}
+  .row .st{margin-left:auto;width:8px;height:8px;border-radius:50%;flex:none}
+  .ok{background:var(--green);box-shadow:0 0 8px rgba(74,222,128,.8)}
+  .run{background:var(--blue);box-shadow:0 0 8px rgba(62,166,255,.8)}
+  .info{background:#94a3b8}
+  .row.hl{background:linear-gradient(90deg,rgba(74,222,128,.16),rgba(74,222,128,.02));border-left:2px solid var(--green);padding-left:12px}
+  .row.hl .msg{color:#c9ffdd;font-weight:700}
+  .g{color:#86efac}
+  .y{color:#fcd34d}
+
+  .status{
+    display:flex;align-items:center;gap:12px;padding:13px 16px 15px 84px;border-top:1px solid rgba(150,195,255,.10);
+    font-size:11.5px;color:#9fb5da;
+  }
+  .bar{flex:1;height:6px;border-radius:99px;background:rgba(255,255,255,.08);overflow:hidden}
+  .bar i{display:block;height:100%;width:100%;border-radius:99px;background:linear-gradient(90deg,#2f8bff,#5fe1ff,#4ade80)}
+  .status b{color:#a7f3c4}
+
+  .shield{
+    position:absolute;left:-26px;bottom:-50px;width:92px;height:92px;border-radius:24px;
+    display:flex;align-items:center;justify-content:center;
+    background:linear-gradient(145deg,#3ea6ff 0%,#1f6fe5 55%,#1446b8 100%);
+    box-shadow:0 18px 40px rgba(0,30,110,.55), inset 0 1px 0 rgba(255,255,255,.35), 0 0 0 1px rgba(255,255,255,.18);
+  }
+  .shield svg{width:58px;height:58px}
+  .sched{
+    position:absolute;right:10px;top:-58px;display:flex;align-items:center;gap:9px;
+    padding:9px 13px;border-radius:12px;font-size:12px;color:#dbeaff;
+    background:linear-gradient(180deg,rgba(30,50,100,.92),rgba(14,26,60,.92));
+    border:1px solid rgba(150,195,255,.32);box-shadow:0 12px 30px rgba(0,5,25,.5);
+  }
+  .sched svg{width:18px;height:18px}
+  .sched b{display:block;font-size:12.5px;color:#fff}
+  .sched span{color:#9fb5da;font-size:11px}
+</style>
+</head>
+<body>
+<div class="canvas">
+  <!-- bloom estilo Windows 11 (abstrato) -->
+  <svg class="bloom" viewBox="0 0 900 900" aria-hidden="true">
+    <defs>
+      <linearGradient id="p1" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#5fb8ff" stop-opacity=".0"/>
+        <stop offset=".5" stop-color="#4aa3ff" stop-opacity=".55"/>
+        <stop offset="1" stop-color="#1b5fd6" stop-opacity=".0"/>
+      </linearGradient>
+      <linearGradient id="p2" x1="1" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#7fe3ff" stop-opacity=".0"/>
+        <stop offset=".5" stop-color="#38c6ff" stop-opacity=".40"/>
+        <stop offset="1" stop-color="#2a6cff" stop-opacity=".0"/>
+      </linearGradient>
+    </defs>
+    <path d="M120 820 C 260 560, 420 420, 880 300 L 880 360 C 470 470, 320 600, 200 860 Z" fill="url(#p1)"/>
+    <path d="M60 700 C 260 470, 520 300, 900 210 L 900 250 C 560 340, 320 500, 120 740 Z" fill="url(#p2)"/>
+    <path d="M260 900 C 380 680, 560 560, 900 470 L 900 520 C 600 600, 430 720, 330 900 Z" fill="url(#p2)" opacity=".7"/>
+  </svg>
+  <div class="grid"></div>
+
+  <div class="safe">
+    <!-- ===== ESQUERDA ===== -->
+    <div class="left">
+      <div class="brand">
+        <div class="tiles"><i></i><i></i><i></i><i></i></div>
+        <div class="eyebrow">Microsoft Intune · Windows 10/11</div>
+        <div class="badge">Open source</div>
+      </div>
+
+      <div class="main">
+      <h1><span class="a">Intune&#8209;</span><span class="b">WinAutoRepair</span></h1>
+
+      <p class="tagline">Reparo automático do Windows com SFC, DISM e Limpeza de Disco</p>
+      <p class="sub">Políticas <b>ADMX/ADML</b> para <b>Microsoft Intune</b> e <b>GPO</b><span class="dot">·</span>Contexto <b>SYSTEM</b><span class="dot">·</span>Silencioso</p>
+
+      <div class="chips">
+        <span class="chip">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#5fe1ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.5-3 8.2-7 9.5C8 19.2 5 15.5 5 11V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>
+          <code>SFC /scannow</code>
+        </span>
+        <span class="chip">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#7cc4ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4 2.5-2.5z"/></svg>
+          <code>DISM /RestoreHealth</code>
+        </span>
+        <span class="chip">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#86efac" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v5M14 11v5"/></svg>
+          <code>Cleanmgr /sagerun</code>
+        </span>
+        <span class="chip">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#fcd34d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>
+          Agendamento resiliente
+        </span>
+        <span class="chip">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#c4b5fd" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/><path d="M9 13h7M9 17h5"/></svg>
+          Logs no IME
+        </span>
+      </div>
+      </div>
+
+      <div class="footer">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
+        <span class="url">github.com/sesantanajr/Intune-WinAutoRepair</span>
+        <span class="sep">|</span>
+        <span>por Sérgio Sant'Ana Júnior</span>
+      </div>
+    </div>
+
+    <!-- ===== DIREITA ===== -->
+    <div class="right">
+      <div class="glow"></div>
+      <div class="stage">
+      <div class="card-back"></div>
+
+      <div class="card">
+        <div class="titlebar">
+          <svg class="ico" viewBox="0 0 16 16"><rect x="1" y="1" width="6.5" height="6.5" rx="1.4" fill="#5fb8ff"/><rect x="8.5" y="1" width="6.5" height="6.5" rx="1.4" fill="#38c6ff"/><rect x="1" y="8.5" width="6.5" height="6.5" rx="1.4" fill="#2f7bf0"/><rect x="8.5" y="8.5" width="6.5" height="6.5" rx="1.4" fill="#1e90d6"/></svg>
+          <div class="t">WinAutoRepair.log <span>— CMTrace</span></div>
+          <div class="winctl">
+            <div><svg viewBox="0 0 10 10"><path d="M0 5h10"/></svg></div>
+            <div><svg viewBox="0 0 10 10"><rect x=".6" y=".6" width="8.8" height="8.8" rx="1"/></svg></div>
+            <div class="x"><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10"/></svg></div>
+          </div>
+        </div>
+        <div class="toolbar">
+          <span class="pill sys">NT AUTHORITY\SYSTEM</span>
+          <span class="pill">Silencioso</span>
+          <span class="path">…\IntuneManagementExtension\Logs</span>
+        </div>
+        <div class="log">
+          <div class="row"><span class="ts">[02:00:03]</span><span class="msg">Início da manutenção (gatilho: <span class="y">Scheduled</span>)</span><span class="st info"></span></div>
+          <div class="row"><span class="ts">[02:00:04]</span><span class="msg">DISM /Online /Cleanup-Image /RestoreHealth</span><span class="st run"></span></div>
+          <div class="row"><span class="ts">[02:14:41]</span><span class="msg">DISM concluído — <span class="g">código 0</span></span><span class="st ok"></span></div>
+          <div class="row"><span class="ts">[02:14:42]</span><span class="msg">SFC /scannow — <span class="g">nenhuma violação de integridade</span></span><span class="st ok"></span></div>
+          <div class="row"><span class="ts">[02:21:10]</span><span class="msg">Cleanmgr — <span class="g">3,42 GB liberados</span></span><span class="st ok"></span></div>
+          <div class="row hl"><span class="ts">[02:21:11]</span><span class="msg">Manutenção concluída: Sucesso</span><span class="st ok"></span></div>
+        </div>
+        <div class="status">
+          <span>SFC · DISM · Cleanmgr</span>
+          <div class="bar"><i></i></div>
+          <b>100%</b>
+        </div>
+      </div>
+
+      <div class="sched">
+        <svg viewBox="0 0 24 24" fill="none" stroke="#7cc4ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="M9.5 14.5l2 2 3.5-3.5" stroke="#86efac"/></svg>
+        <div><b>Seg · Qua · Sex — 02:00</b><span>Retoma no próximo boot</span></div>
+      </div>
+
+      <div class="shield">
+        <svg viewBox="0 0 48 48" fill="none">
+          <path d="M24 4l15 6v11c0 9.6-6.3 17.6-15 21-8.7-3.4-15-11.4-15-21V10l15-6z" fill="rgba(255,255,255,.16)" stroke="#fff" stroke-width="2.6" stroke-linejoin="round"/>
+          <path d="M28.6 16.4a5.2 5.2 0 0 0-7 6.4l-6.1 6.1a2 2 0 0 0 2.8 2.8l6.1-6.1a5.2 5.2 0 0 0 6.4-7l-3 3-2.6-.6-.6-2.6 3-3z" fill="#fff"/>
+        </svg>
+      </div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

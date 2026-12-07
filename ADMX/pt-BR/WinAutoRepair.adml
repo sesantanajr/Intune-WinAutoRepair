@@ -1,0 +1,356 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  WinAutoRepair.adml (pt-BR)
+  Intune-WinAutoRepair - https://github.com/sesantanajr/Intune-WinAutoRepair
+  Copie para C:\Windows\PolicyDefinitions\pt-BR (ou para o Central Store) junto com WinAutoRepair.admx.
+  Observacao: o Microsoft Intune aceita somente ADML en-US no "Importar ADMX". Use ..\en-US\WinAutoRepair.adml no Intune.
+-->
+<policyDefinitionResources xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" revision="1.0" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <displayName>WinAutoRepair - Reparo automático do Windows</displayName>
+  <description>Políticas para agendar SFC, DISM e Limpeza de Disco (cleanmgr) no contexto SYSTEM, com logs na pasta de logs do Intune.</description>
+  <resources>
+    <stringTable>
+      <string id="SUPPORTED_Win10_Win11">Windows 10, Windows 11 e Windows Server 2016 ou posterior (requer o mecanismo WinAutoRepair instalado)</string>
+
+      <!-- Categorias -->
+      <string id="WAR_Root">WinAutoRepair (SFC, DISM e Limpeza de Disco)</string>
+      <string id="WAR_Root_Help">Políticas do Intune-WinAutoRepair. Estas políticas apenas gravam configurações em HKLM\Software\Policies\WinAutoRepair; quem executa as ações é o mecanismo WinAutoRepair.ps1, que precisa estar instalado no dispositivo (aplicativo Win32 ou script de plataforma do Intune).</string>
+      <string id="WAR_Cat_General">01 - Geral</string>
+      <string id="WAR_Cat_Schedule">02 - Agendamento e resiliência</string>
+      <string id="WAR_Cat_Repair">03 - Reparo (DISM e SFC)</string>
+      <string id="WAR_Cat_Cleanup">04 - Limpeza de Disco</string>
+      <string id="WAR_Cat_Logging">05 - Logs e reinicialização</string>
+
+      <!-- 01 - Geral -->
+      <string id="WAR_Enable">Habilitar a manutenção automática do WinAutoRepair</string>
+      <string id="WAR_Enable_Help">Liga ou desliga toda a solução.
+
+Habilitada: o mecanismo cria/atualiza a tarefa agendada "\WinAutoRepair\WinAutoRepair - Maintenance", executada como SYSTEM (silenciosa, sem nenhuma janela para o usuário), de acordo com as demais políticas desta categoria.
+
+Desabilitada ou Não configurada: a tarefa de manutenção é removida e nenhuma ação é executada. A tarefa de sincronização continua instalada para aplicar a política assim que ela for habilitada.
+
+Valores padrão quando somente esta política estiver habilitada:
+- Agendamento: semanal, quarta-feira às 12:00, atraso aleatório de 30 minutos.
+- DISM /RestoreHealth seguido de SFC /scannow.
+- Execução de recuperação na próxima inicialização/ligação se o horário for perdido ou se a execução for interrompida.
+- Limpeza de Disco: desligada até que a política "Limpeza de Disco (cleanmgr)" seja habilitada.
+
+Logs: C:\ProgramData\Microsoft\IntuneManagementExtension\Logs\WinAutoRepair.log (formato CMTrace).
+
+Registro: HKLM\Software\Policies\WinAutoRepair\Enabled (REG_DWORD 1/0).</string>
+
+      <string id="WAR_RunNow">Executar a manutenção agora (token de execução sob demanda)</string>
+      <string id="WAR_RunNow_Help">Permite disparar uma execução imediata e única em todos os dispositivos que recebem esta política, sem alterar o agendamento.
+
+Como usar: habilite a política e informe qualquer texto como token (por exemplo, 2026-12-07-01). Sempre que o valor do token mudar, o WinAutoRepair executa a manutenção uma vez, assim que o dispositivo sincronizar a política (até 1 hora, ou na próxima inicialização). Para executar novamente, basta alterar o token.
+
+As condições de execução (bateria, espaço livre, reinicialização pendente) continuam valendo. Se o dispositivo estiver desligado, a execução ocorre quando ele for ligado.
+
+Registro: HKLM\Software\Policies\WinAutoRepair\RunNowToken (REG_SZ).</string>
+
+      <!-- 02 - Agendamento -->
+      <string id="WAR_Schedule">Agendamento da manutenção (dias e horário)</string>
+      <string id="WAR_Schedule_Help">Define quando a manutenção (DISM, SFC e Limpeza de Disco) será executada.
+
+Frequência:
+- Diária: todos os dias no horário definido.
+- Semanal: somente nos dias da semana marcados (marque um ou mais dias). Se nenhum dia for marcado, quarta-feira será usada.
+- Mensal: no dia do mês informado. Valores de 29 a 31 são tratados como "último dia do mês", garantindo a execução em todos os meses.
+
+Hora e minuto: horário local do dispositivo (formato 24 horas).
+
+Atraso aleatório (minutos): espalha o início da execução entre 0 e o valor informado para evitar que todos os dispositivos executem o DISM ao mesmo tempo (recomendado 30 a 60 em ambientes grandes). Use 0 para desativar.
+
+Se o dispositivo estiver desligado, em suspensão ou sem condições de execução no horário agendado, consulte a política "Execução perdida, interrompida ou com o dispositivo desligado".
+
+Desabilitada ou Não configurada: semanal, quarta-feira às 12:00, atraso aleatório de 30 minutos.
+
+Registro: HKLM\Software\Policies\WinAutoRepair\Schedule.</string>
+      <string id="Freq_Daily">Diária</string>
+      <string id="Freq_Weekly">Semanal (dias marcados abaixo)</string>
+      <string id="Freq_Monthly">Mensal (dia do mês abaixo)</string>
+
+      <string id="WAR_Resilience">Execução perdida, interrompida ou com o dispositivo desligado</string>
+      <string id="WAR_Resilience_Help">Garante que a manutenção não seja perdida.
+
+Executar na próxima inicialização/ligação se o horário for perdido: se o dispositivo estiver desligado, em suspensão/hibernação ou se as condições não forem atendidas no horário agendado, a manutenção é executada automaticamente assim que o dispositivo for ligado, retomar da suspensão ou atender às condições (verificação na inicialização, ao retomar e a cada hora).
+
+Retomar se a execução for interrompida: se o dispositivo for reiniciado, desligado ou perder energia durante a execução, a manutenção é executada novamente na próxima inicialização/ligação. O número máximo de tentativas evita loops caso a própria manutenção cause reinicializações.
+
+Atraso após a inicialização (minutos): tempo de espera após ligar/retomar o dispositivo antes de iniciar uma execução de recuperação, para não impactar o logon do usuário.
+
+Ativar o computador para executar: permite que a tarefa acorde o dispositivo da suspensão (requer que os temporizadores de ativação estejam permitidos no plano de energia).
+
+Desabilitada ou Não configurada: execução perdida e retomada habilitadas, atraso de 10 minutos, 3 tentativas, sem ativar o computador.
+
+Registro: HKLM\Software\Policies\WinAutoRepair\Resilience.</string>
+
+      <string id="WAR_Conditions">Condições de execução (energia, espaço e tempo máximo)</string>
+      <string id="WAR_Conditions_Help">Define as condições necessárias para iniciar a manutenção. Quando uma condição não é atendida, a execução é adiada (não perdida) e tentada novamente quando a condição for satisfeita.
+
+Permitir execução na bateria: por padrão, a manutenção só é iniciada com o dispositivo ligado à energia. Se permitir, defina também o percentual mínimo de bateria.
+
+Espaço livre mínimo (GB) na unidade do sistema: o DISM /RestoreHealth precisa de espaço para baixar e preparar componentes. Use 0 para não verificar.
+
+Tempo máximo de execução (horas): limite de segurança da tarefa agendada.
+
+Adiar o reparo se houver reinicialização pendente: o DISM e o SFC podem falhar quando há uma atualização aguardando reinicialização (ex.: erro 0x800f082f). Com esta opção, o reparo é adiado e executado automaticamente após a próxima reinicialização. A Limpeza de Disco continua sendo executada.
+
+Desabilitada ou Não configurada: somente na energia, bateria mínima 40%, espaço mínimo 2 GB, tempo máximo 4 horas, adiar se houver reinicialização pendente.
+
+Registro: HKLM\Software\Policies\WinAutoRepair\Conditions.</string>
+
+      <!-- 03 - Reparo -->
+      <string id="WAR_RepairOrder">Sequência de reparo (DISM e SFC)</string>
+      <string id="WAR_RepairOrder_Help">Define a ordem de execução do DISM e do SFC (somente das ferramentas habilitadas).
+
+- DISM e depois SFC (recomendado pela Microsoft): o DISM repara o repositório de componentes e, em seguida, o SFC usa esse repositório íntegro para reparar os arquivos de sistema.
+- SFC e depois DISM.
+- Inteligente: executa o SFC; somente se ele encontrar arquivos que não conseguiu reparar (ou se o resultado for desconhecido), executa o DISM /RestoreHealth e repete o SFC. É a opção mais rápida em dispositivos saudáveis.
+
+Desabilitada ou Não configurada: DISM e depois SFC.
+
+Registro: HKLM\Software\Policies\WinAutoRepair\Repair\Order.</string>
+      <string id="Order_DismSfc">DISM e depois SFC (recomendado)</string>
+      <string id="Order_SfcDism">SFC e depois DISM</string>
+      <string id="Order_Smart">Inteligente: SFC, e se houver falha, DISM /RestoreHealth + SFC</string>
+
+      <string id="WAR_Dism">DISM - Verificar e reparar a imagem do Windows</string>
+      <string id="WAR_Dism_Help">Configura a execução de DISM /Online /Cleanup-Image.
+
+Modos:
+- CheckHealth: verificação rápida, apenas informa se há corrupção já registrada.
+- ScanHealth: verificação completa, sem reparar.
+- RestoreHealth (padrão): verificação completa e reparo.
+- Inteligente: ScanHealth e, somente se houver corrupção reparável, RestoreHealth.
+
+Fonte de reparo (opcional): caminho para /Source, por exemplo "WIM:\\servidor\share\install.wim:1" ou "C:\RepairSource\Windows". Útil em ambientes com WSUS ou sem acesso ao Windows Update. Vários caminhos podem ser separados por ponto e vírgula.
+
+Usar somente a fonte informada (/LimitAccess): não consulta o Windows Update/WSUS.
+
+Tempo limite (minutos): o processo é encerrado se ultrapassar este tempo.
+
+Desabilitada: o DISM não é executado.
+Não configurada: RestoreHealth usando o Windows Update, tempo limite de 120 minutos.
+
+A saída é gravada em WinAutoRepair.log e o log detalhado do DISM em WinAutoRepair-DISM.log (pasta de logs do Intune).</string>
+      <string id="DismMode_Check">CheckHealth (rápido, somente verificar)</string>
+      <string id="DismMode_Scan">ScanHealth (verificação completa, sem reparo)</string>
+      <string id="DismMode_Restore">RestoreHealth (verificar e reparar)</string>
+      <string id="DismMode_Smart">Inteligente (ScanHealth e RestoreHealth somente se necessário)</string>
+
+      <string id="WAR_DismComponentCleanup">DISM - Limpeza do repositório de componentes (WinSxS)</string>
+      <string id="WAR_DismComponentCleanup_Help">Executa DISM /Online /Cleanup-Image /StartComponentCleanup após o reparo, removendo versões substituídas de componentes e liberando espaço em C:\Windows\WinSxS.
+
+Redefinir base (/ResetBase): remove TODAS as versões substituídas. Libera mais espaço, porém as atualizações instaladas até o momento não poderão mais ser desinstaladas. Use com cautela.
+
+Desabilitada ou Não configurada: a limpeza de componentes não é executada.
+
+Registro: HKLM\Software\Policies\WinAutoRepair\ComponentCleanup.</string>
+
+      <string id="WAR_Sfc">SFC - Verificador de Arquivos do Sistema</string>
+      <string id="WAR_Sfc_Help">Configura a execução do System File Checker (sfc.exe).
+
+Modos:
+- /scannow (padrão): verifica a integridade de todos os arquivos protegidos do sistema e repara os arquivos com problemas.
+- /verifyonly: apenas verifica, sem reparar.
+
+O resultado (sem violações, reparado, ou não foi possível reparar) é obtido das linhas [SR] do CBS.log, independentemente do idioma do Windows, e gravado em WinAutoRepair.log. As linhas [SR] da execução são copiadas para WinAutoRepair-SFC.log.
+
+Desabilitada: o SFC não é executado.
+Não configurada: /scannow com tempo limite de 90 minutos.</string>
+      <string id="SfcMode_ScanNow">/scannow (verificar e reparar)</string>
+      <string id="SfcMode_VerifyOnly">/verifyonly (somente verificar)</string>
+
+      <!-- 04 - Limpeza de disco -->
+      <string id="WAR_Cleanmgr">Limpeza de Disco (cleanmgr) - Selecionar arquivos a excluir</string>
+      <string id="WAR_Cleanmgr_Help">Executa a Limpeza de Disco do Windows de forma silenciosa (cleanmgr.exe /sagerun) como SYSTEM, com os mesmos itens exibidos na janela "Limpeza de Disco" > "Limpar arquivos do sistema". Marque os itens que devem ser limpos, exatamente como faria na janela.
+
+Itens indisponíveis na versão do Windows do dispositivo são ignorados automaticamente. O WinAutoRepair grava a seleção em HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\*\StateFlags4242 e executa cleanmgr /sagerun:4242. O espaço liberado é registrado no log.
+
+Atenção:
+- "Instalações anteriores do Windows", "Arquivos de instalação ESD" e "Arquivos descartados da atualização" impedem voltar para a versão anterior do Windows ou redefinir o PC a partir dessas fontes.
+- "Limpeza de atualizações do Windows" pode demorar bastante na primeira execução.
+- Itens por usuário (Lixeira, Miniaturas, Arquivos temporários) quando executados como SYSTEM se aplicam ao perfil do sistema. Para limpar a Lixeira e a pasta Temp de TODOS os usuários, use a política "Limpeza estendida".
+- A pasta Downloads dos usuários nunca é limpa por esta solução.
+
+Desabilitada ou Não configurada: a Limpeza de Disco não é executada.</string>
+
+      <string id="WAR_ExtendedCleanup">Limpeza estendida (Lixeira e Temp de todos os usuários)</string>
+      <string id="WAR_ExtendedCleanup_Help">Complementa a Limpeza de Disco com limpezas que o cleanmgr não alcança quando executado como SYSTEM.
+
+Lixeira de todos os usuários: exclui itens da Lixeira de todas as unidades fixas e de todos os usuários que foram excluídos há mais de N dias (0 = esvaziar tudo).
+
+Temp de todos os perfis: exclui arquivos de %LOCALAPPDATA%\Temp de todos os perfis de usuário, não modificados há mais de N dias.
+
+C:\Windows\Temp: exclui arquivos não modificados há mais de N dias.
+
+Arquivos em uso são ignorados. Links simbólicos e junções nunca são seguidos (segurança).
+
+Desabilitada ou Não configurada: a limpeza estendida não é executada.
+
+Registro: HKLM\Software\Policies\WinAutoRepair\ExtendedCleanup.</string>
+
+      <!-- 05 - Logs e reinicializacao -->
+      <string id="WAR_Logging">Logs de execução</string>
+      <string id="WAR_Logging_Help">Configura os logs do WinAutoRepair.
+
+Por padrão os logs são gravados em C:\ProgramData\Microsoft\IntuneManagementExtension\Logs, no formato CMTrace, e são coletados automaticamente pela ação "Coletar diagnóstico" do Intune:
+- WinAutoRepair.log: log principal (agendamento, sincronização, resultados).
+- WinAutoRepair-DISM.log: log detalhado do DISM (avisos e erros).
+- WinAutoRepair-SFC.log: linhas [SR] do CBS.log da última execução do SFC.
+
+Nível: Normal registra início, fim, resultados e alterações; Detalhado inclui a saída completa das ferramentas e cada sincronização horária.
+
+Tamanho máximo (MB) e arquivos de histórico: ao atingir o tamanho, o log é arquivado (WinAutoRepair-aaaaMMdd-HHmmss.log) e os mais antigos são excluídos.
+
+Log de eventos: grava um evento no log "Aplicativo" (origem WinAutoRepair) ao final de cada execução: ID 1000 sucesso, 1001 aviso, 1002 falha, 1003 adiado/ignorado. Útil para Log Analytics/Sentinel.
+
+Pasta de logs: deixe em branco para usar a pasta de logs do Intune (recomendado).
+
+Desabilitada ou Não configurada: nível Normal, 5 MB, 3 arquivos, log de eventos, SFC e DISM habilitados.</string>
+      <string id="LogLevel_Normal">Normal</string>
+      <string id="LogLevel_Verbose">Detalhado</string>
+
+      <string id="WAR_Reboot">Reinicialização após o reparo</string>
+      <string id="WAR_Reboot_Help">Define o que fazer quando o DISM ou o SFC indicarem que é necessário reiniciar para concluir o reparo (código 3010 ou reinicialização pendente).
+
+- Não reiniciar (padrão): somente registra no log. O reparo é concluído na próxima reinicialização feita pelo usuário ou pelo Windows Update.
+- Reiniciar somente se nenhum usuário estiver conectado: seguro para estações compartilhadas e servidores fora do horário.
+- Reiniciar com aviso: exibe o aviso padrão do Windows aos usuários conectados e reinicia após o tempo definido.
+
+Mensagem: texto exibido no aviso de reinicialização (opcional).
+
+Desabilitada ou Não configurada: não reiniciar.
+
+Registro: HKLM\Software\Policies\WinAutoRepair\Reboot.</string>
+      <string id="Reboot_Never">Não reiniciar (somente registrar)</string>
+      <string id="Reboot_NoUser">Reiniciar somente se nenhum usuário estiver conectado</string>
+      <string id="Reboot_Countdown">Reiniciar com aviso (contagem regressiva)</string>
+    </stringTable>
+
+    <presentationTable>
+      <presentation id="WAR_RunNow">
+        <textBox refId="RunNowToken">
+          <label>Token (altere o valor para disparar uma nova execução):</label>
+        </textBox>
+      </presentation>
+
+      <presentation id="WAR_Schedule">
+        <dropdownList refId="Frequency" noSort="true" defaultItem="1">Frequência:</dropdownList>
+        <decimalTextBox refId="Hour" defaultValue="12" spinStep="1">Hora (0-23):</decimalTextBox>
+        <decimalTextBox refId="Minute" defaultValue="0" spinStep="5">Minuto (0-59):</decimalTextBox>
+        <text>Dias da semana (frequência Semanal):</text>
+        <checkBox refId="Sunday" defaultChecked="false">Domingo</checkBox>
+        <checkBox refId="Monday" defaultChecked="false">Segunda-feira</checkBox>
+        <checkBox refId="Tuesday" defaultChecked="false">Terça-feira</checkBox>
+        <checkBox refId="Wednesday" defaultChecked="true">Quarta-feira</checkBox>
+        <checkBox refId="Thursday" defaultChecked="false">Quinta-feira</checkBox>
+        <checkBox refId="Friday" defaultChecked="false">Sexta-feira</checkBox>
+        <checkBox refId="Saturday" defaultChecked="false">Sábado</checkBox>
+        <decimalTextBox refId="DayOfMonth" defaultValue="1" spinStep="1">Dia do mês (frequência Mensal; 29-31 = último dia):</decimalTextBox>
+        <decimalTextBox refId="RandomDelayMinutes" defaultValue="30" spinStep="5">Atraso aleatório máximo (minutos, 0 = desativado):</decimalTextBox>
+      </presentation>
+
+      <presentation id="WAR_Resilience">
+        <checkBox refId="RunIfMissed" defaultChecked="true">Executar na próxima inicialização/ligação se o horário for perdido (dispositivo desligado, em suspensão ou sem condições)</checkBox>
+        <checkBox refId="ResumeAfterInterruption" defaultChecked="true">Executar novamente na próxima inicialização se a execução for interrompida (reinício, desligamento ou queda de energia)</checkBox>
+        <decimalTextBox refId="StartupDelayMinutes" defaultValue="10" spinStep="1">Atraso após a inicialização/retomada (minutos):</decimalTextBox>
+        <decimalTextBox refId="MaxResumeAttempts" defaultValue="3" spinStep="1">Número máximo de tentativas de retomada:</decimalTextBox>
+        <checkBox refId="WakeToRun" defaultChecked="false">Ativar o computador da suspensão para executar no horário agendado</checkBox>
+      </presentation>
+
+      <presentation id="WAR_Conditions">
+        <checkBox refId="AllowOnBattery" defaultChecked="false">Permitir execução na bateria</checkBox>
+        <decimalTextBox refId="MinBatteryPercent" defaultValue="40" spinStep="5">Bateria mínima (%) quando permitido na bateria:</decimalTextBox>
+        <decimalTextBox refId="MinFreeSpaceGB" defaultValue="2" spinStep="1">Espaço livre mínimo na unidade do sistema (GB, 0 = não verificar):</decimalTextBox>
+        <decimalTextBox refId="MaxRuntimeHours" defaultValue="4" spinStep="1">Tempo máximo de execução (horas):</decimalTextBox>
+        <checkBox refId="DeferIfRebootPending" defaultChecked="true">Adiar DISM/SFC para depois da próxima reinicialização se houver reinicialização pendente</checkBox>
+      </presentation>
+
+      <presentation id="WAR_RepairOrder">
+        <dropdownList refId="Order" noSort="true" defaultItem="0">Sequência:</dropdownList>
+      </presentation>
+
+      <presentation id="WAR_Dism">
+        <dropdownList refId="Mode" noSort="true" defaultItem="2">Modo do DISM:</dropdownList>
+        <textBox refId="Source">
+          <label>Fonte de reparo (/Source) - opcional:</label>
+        </textBox>
+        <checkBox refId="LimitAccess" defaultChecked="false">Usar somente a fonte informada (/LimitAccess - não consultar Windows Update)</checkBox>
+        <decimalTextBox refId="TimeoutMinutes" defaultValue="120" spinStep="10">Tempo limite (minutos):</decimalTextBox>
+      </presentation>
+
+      <presentation id="WAR_DismComponentCleanup">
+        <checkBox refId="ResetBase" defaultChecked="false">Redefinir base (/ResetBase) - atualizações atuais não poderão ser desinstaladas</checkBox>
+        <decimalTextBox refId="TimeoutMinutes" defaultValue="90" spinStep="10">Tempo limite (minutos):</decimalTextBox>
+      </presentation>
+
+      <presentation id="WAR_Sfc">
+        <dropdownList refId="Mode" noSort="true" defaultItem="0">Modo do SFC:</dropdownList>
+        <decimalTextBox refId="TimeoutMinutes" defaultValue="90" spinStep="10">Tempo limite (minutos):</decimalTextBox>
+      </presentation>
+
+      <presentation id="WAR_Cleanmgr">
+        <text>Arquivos a excluir (equivalente a Limpeza de Disco > Limpar arquivos do sistema):</text>
+        <checkBox refId="TemporarySetupFiles" defaultChecked="true">Arquivos temporários de instalação</checkBox>
+        <checkBox refId="DownloadedProgramFiles" defaultChecked="true">Arquivos de programas baixados</checkBox>
+        <checkBox refId="InternetCacheFiles" defaultChecked="true">Arquivos de Internet temporários</checkBox>
+        <checkBox refId="WindowsErrorReporting" defaultChecked="true">Relatórios de erros do Windows e diagnósticos de comentários</checkBox>
+        <checkBox refId="DeliveryOptimization" defaultChecked="true">Arquivos de Otimização de Entrega</checkBox>
+        <checkBox refId="TemporaryFiles" defaultChecked="true">Arquivos temporários</checkBox>
+        <checkBox refId="ThumbnailCache" defaultChecked="true">Miniaturas</checkBox>
+        <checkBox refId="DirectXShaderCache" defaultChecked="true">Cache de Sombreador DirectX</checkBox>
+        <checkBox refId="WindowsDefender" defaultChecked="true">Microsoft Defender Antivírus (arquivos não críticos)</checkBox>
+        <checkBox refId="SetupLogFiles" defaultChecked="true">Arquivos de log de instalação e de atualização do Windows</checkBox>
+        <checkBox refId="MemoryDumps" defaultChecked="true">Arquivos de despejo de memória de erros do sistema (dump e minidump)</checkBox>
+        <checkBox refId="OldChkDskFiles" defaultChecked="true">Arquivos antigos do ChkDsk</checkBox>
+        <checkBox refId="RetailDemo" defaultChecked="true">Conteúdo offline do modo de demonstração (RetailDemo)</checkBox>
+        <checkBox refId="ActiveSetupTemp" defaultChecked="true">Pastas temporárias do Active Setup</checkBox>
+        <checkBox refId="BranchCache" defaultChecked="true">BranchCache</checkBox>
+        <checkBox refId="FeedbackHub" defaultChecked="true">Arquivos de log do Hub de Comentários</checkBox>
+        <checkBox refId="DiagnosticDataViewer" defaultChecked="true">Banco de dados do Visualizador de Dados de Diagnóstico</checkBox>
+        <checkBox refId="OfflinePages" defaultChecked="true">Páginas offline</checkBox>
+        <checkBox refId="TemporarySyncFiles" defaultChecked="true">Arquivos de sincronização temporários</checkBox>
+        <checkBox refId="ContentIndexer" defaultChecked="false">Arquivos antigos do Indexador de Conteúdo</checkBox>
+        <checkBox refId="UpdateCleanup" defaultChecked="true">Limpeza de atualizações do Windows</checkBox>
+        <checkBox refId="RecycleBin" defaultChecked="false">Lixeira (perfil do sistema - para todos os usuários use a Limpeza estendida)</checkBox>
+        <checkBox refId="DeviceDriverPackages" defaultChecked="false">Pacotes de driver de dispositivo antigos</checkBox>
+        <checkBox refId="LanguagePacks" defaultChecked="false">Recursos de idioma não utilizados</checkBox>
+        <checkBox refId="UserFileVersions" defaultChecked="false">Versões de arquivos de usuário (Histórico de Arquivos)</checkBox>
+        <checkBox refId="UpgradeDiscardedFiles" defaultChecked="false">Arquivos descartados da atualização do Windows (CUIDADO)</checkBox>
+        <checkBox refId="WindowsESDFiles" defaultChecked="false">Arquivos de instalação ESD do Windows (CUIDADO: impede Redefinir o PC com essa fonte)</checkBox>
+        <checkBox refId="PreviousInstallations" defaultChecked="false">Instalações anteriores do Windows - Windows.old (CUIDADO: impede reverter a atualização)</checkBox>
+        <decimalTextBox refId="TimeoutMinutes" defaultValue="60" spinStep="5">Tempo limite da Limpeza de Disco (minutos):</decimalTextBox>
+      </presentation>
+
+      <presentation id="WAR_ExtendedCleanup">
+        <checkBox refId="RecycleBinAllUsers" defaultChecked="false">Esvaziar a Lixeira de todos os usuários (todas as unidades fixas)</checkBox>
+        <decimalTextBox refId="RecycleBinAgeDays" defaultValue="30" spinStep="1">Somente itens excluídos há mais de (dias, 0 = todos):</decimalTextBox>
+        <checkBox refId="UserTempAllProfiles" defaultChecked="true">Limpar a pasta Temp de todos os perfis de usuário</checkBox>
+        <checkBox refId="WindowsTemp" defaultChecked="true">Limpar C:\Windows\Temp</checkBox>
+        <decimalTextBox refId="TempAgeDays" defaultValue="7" spinStep="1">Somente arquivos temporários não modificados há mais de (dias):</decimalTextBox>
+      </presentation>
+
+      <presentation id="WAR_Logging">
+        <dropdownList refId="Level" noSort="true" defaultItem="0">Nível de log:</dropdownList>
+        <decimalTextBox refId="MaxLogSizeMB" defaultValue="5" spinStep="1">Tamanho máximo do log (MB):</decimalTextBox>
+        <decimalTextBox refId="LogArchives" defaultValue="3" spinStep="1">Arquivos de histórico mantidos:</decimalTextBox>
+        <checkBox refId="EventLog" defaultChecked="true">Gravar o resultado no Log de Eventos do Windows (Aplicativo, origem WinAutoRepair)</checkBox>
+        <checkBox refId="CollectSfcDetails" defaultChecked="true">Copiar as linhas [SR] do CBS.log para WinAutoRepair-SFC.log</checkBox>
+        <checkBox refId="CollectDismLog" defaultChecked="true">Gravar o log detalhado do DISM em WinAutoRepair-DISM.log</checkBox>
+        <textBox refId="LogDirectory">
+          <label>Pasta de logs (em branco = pasta de logs do Intune):</label>
+        </textBox>
+      </presentation>
+
+      <presentation id="WAR_Reboot">
+        <dropdownList refId="Behavior" noSort="true" defaultItem="0">Quando for necessário reiniciar:</dropdownList>
+        <decimalTextBox refId="CountdownMinutes" defaultValue="30" spinStep="5">Tempo de aviso antes de reiniciar (minutos):</decimalTextBox>
+        <textBox refId="Message">
+          <label>Mensagem exibida ao usuário (opcional):</label>
+        </textBox>
+      </presentation>
+    </presentationTable>
+  </resources>
+</policyDefinitionResources>

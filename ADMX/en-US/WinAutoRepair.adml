@@ -1,0 +1,356 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  WinAutoRepair.adml (en-US)
+  Intune-WinAutoRepair - https://github.com/sesantanajr/Intune-WinAutoRepair
+  Use this file together with WinAutoRepair.admx in Microsoft Intune (Devices > Configuration > Import ADMX)
+  or copy it to C:\Windows\PolicyDefinitions\en-US (or the Central Store) for Group Policy.
+-->
+<policyDefinitionResources xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" revision="1.0" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <displayName>WinAutoRepair - Automatic Windows repair</displayName>
+  <description>Policies to schedule SFC, DISM and Disk Cleanup (cleanmgr) in SYSTEM context, with logs in the Intune logs folder.</description>
+  <resources>
+    <stringTable>
+      <string id="SUPPORTED_Win10_Win11">Windows 10, Windows 11 and Windows Server 2016 or later (requires the WinAutoRepair engine to be installed)</string>
+
+      <!-- Categories -->
+      <string id="WAR_Root">WinAutoRepair (SFC, DISM and Disk Cleanup)</string>
+      <string id="WAR_Root_Help">Intune-WinAutoRepair policies. These policies only write settings to HKLM\Software\Policies\WinAutoRepair; the actions are performed by the WinAutoRepair.ps1 engine, which must be installed on the device (Intune Win32 app or platform script).</string>
+      <string id="WAR_Cat_General">01 - General</string>
+      <string id="WAR_Cat_Schedule">02 - Schedule and resilience</string>
+      <string id="WAR_Cat_Repair">03 - Repair (DISM and SFC)</string>
+      <string id="WAR_Cat_Cleanup">04 - Disk Cleanup</string>
+      <string id="WAR_Cat_Logging">05 - Logging and restart</string>
+
+      <!-- 01 - General -->
+      <string id="WAR_Enable">Enable WinAutoRepair automatic maintenance</string>
+      <string id="WAR_Enable_Help">Turns the whole solution on or off.
+
+Enabled: the engine creates/updates the scheduled task "\WinAutoRepair\WinAutoRepair - Maintenance", which runs as SYSTEM (silent, no window is ever shown to the user), according to the other policies in this category.
+
+Disabled or Not configured: the maintenance task is removed and no action is performed. The sync task stays installed so the policy is applied as soon as it is enabled.
+
+Defaults when only this policy is enabled:
+- Schedule: weekly, Wednesday at 12:00, 30-minute random delay.
+- DISM /RestoreHealth followed by SFC /scannow.
+- Catch-up run at the next boot/power-on if the schedule is missed or a run is interrupted.
+- Disk Cleanup: off until the "Disk Cleanup (cleanmgr)" policy is enabled.
+
+Logs: C:\ProgramData\Microsoft\IntuneManagementExtension\Logs\WinAutoRepair.log (CMTrace format).
+
+Registry: HKLM\Software\Policies\WinAutoRepair\Enabled (REG_DWORD 1/0).</string>
+
+      <string id="WAR_RunNow">Run maintenance now (on-demand run token)</string>
+      <string id="WAR_RunNow_Help">Triggers a single immediate run on every device that receives this policy, without changing the schedule.
+
+How to use: enable the policy and type any text as the token (for example 2026-12-07-01). Whenever the token value changes, WinAutoRepair runs the maintenance once, as soon as the device syncs the policy (within 1 hour, or at the next boot). To run again, just change the token.
+
+Run conditions (battery, free space, pending restart) still apply. If the device is turned off, the run happens when it is turned on.
+
+Registry: HKLM\Software\Policies\WinAutoRepair\RunNowToken (REG_SZ).</string>
+
+      <!-- 02 - Schedule -->
+      <string id="WAR_Schedule">Maintenance schedule (days and time)</string>
+      <string id="WAR_Schedule_Help">Defines when the maintenance (DISM, SFC and Disk Cleanup) runs.
+
+Frequency:
+- Daily: every day at the defined time.
+- Weekly: only on the checked weekdays (check one or more days). If no day is checked, Wednesday is used.
+- Monthly: on the given day of the month. Values 29 to 31 are treated as "last day of the month", so the run happens every month.
+
+Hour and minute: device local time (24-hour format).
+
+Random delay (minutes): spreads the start between 0 and the given value so that all devices do not run DISM at the same time (30 to 60 recommended for large fleets). Use 0 to disable.
+
+If the device is off, sleeping or does not meet the run conditions at the scheduled time, see the "Missed, interrupted or powered-off runs" policy.
+
+Disabled or Not configured: weekly, Wednesday at 12:00, 30-minute random delay.
+
+Registry: HKLM\Software\Policies\WinAutoRepair\Schedule.</string>
+      <string id="Freq_Daily">Daily</string>
+      <string id="Freq_Weekly">Weekly (days checked below)</string>
+      <string id="Freq_Monthly">Monthly (day of month below)</string>
+
+      <string id="WAR_Resilience">Missed, interrupted or powered-off runs</string>
+      <string id="WAR_Resilience_Help">Makes sure the maintenance is never lost.
+
+Run at the next boot/power-on if the schedule is missed: if the device is off, sleeping/hibernated, or does not meet the conditions at the scheduled time, the maintenance runs automatically as soon as the device is turned on, resumes from sleep, or meets the conditions (checked at boot, on resume and every hour).
+
+Run again if interrupted: if the device is restarted, shut down or loses power during the run, the maintenance runs again at the next boot/power-on. The maximum number of attempts prevents loops in case the maintenance itself causes restarts.
+
+Delay after boot (minutes): wait time after the device is turned on/resumed before starting a catch-up run, so user logon is not impacted.
+
+Wake the computer to run: allows the task to wake the device from sleep (wake timers must be allowed in the power plan).
+
+Disabled or Not configured: missed-run and resume enabled, 10-minute delay, 3 attempts, do not wake the computer.
+
+Registry: HKLM\Software\Policies\WinAutoRepair\Resilience.</string>
+
+      <string id="WAR_Conditions">Run conditions (power, disk space and maximum time)</string>
+      <string id="WAR_Conditions_Help">Defines the conditions required to start the maintenance. When a condition is not met, the run is deferred (not lost) and retried when the condition is satisfied.
+
+Allow running on battery: by default the maintenance only starts on AC power. If allowed, also set the minimum battery percentage.
+
+Minimum free space (GB) on the system drive: DISM /RestoreHealth needs space to download and stage components. Use 0 to skip the check.
+
+Maximum run time (hours): safety limit of the scheduled task.
+
+Defer repair if a restart is pending: DISM and SFC can fail when an update is waiting for a restart (e.g. error 0x800f082f). With this option the repair is deferred and runs automatically after the next restart. Disk Cleanup still runs.
+
+Disabled or Not configured: AC power only, 40% minimum battery, 2 GB minimum space, 4 hours maximum, defer if a restart is pending.
+
+Registry: HKLM\Software\Policies\WinAutoRepair\Conditions.</string>
+
+      <!-- 03 - Repair -->
+      <string id="WAR_RepairOrder">Repair sequence (DISM and SFC)</string>
+      <string id="WAR_RepairOrder_Help">Defines the order in which DISM and SFC run (only the enabled tools).
+
+- DISM then SFC (Microsoft recommendation): DISM repairs the component store and then SFC uses the healthy store to repair system files.
+- SFC then DISM.
+- Smart: runs SFC; only if it finds files it could not repair (or the result is unknown) it runs DISM /RestoreHealth and repeats SFC. It is the fastest option on healthy devices.
+
+Disabled or Not configured: DISM then SFC.
+
+Registry: HKLM\Software\Policies\WinAutoRepair\Repair\Order.</string>
+      <string id="Order_DismSfc">DISM then SFC (recommended)</string>
+      <string id="Order_SfcDism">SFC then DISM</string>
+      <string id="Order_Smart">Smart: SFC, and on failure DISM /RestoreHealth + SFC</string>
+
+      <string id="WAR_Dism">DISM - Check and repair the Windows image</string>
+      <string id="WAR_Dism_Help">Configures DISM /Online /Cleanup-Image.
+
+Modes:
+- CheckHealth: quick check, only reports corruption already flagged.
+- ScanHealth: full scan, no repair.
+- RestoreHealth (default): full scan and repair.
+- Smart: ScanHealth and, only if repairable corruption is found, RestoreHealth.
+
+Repair source (optional): path for /Source, for example "WIM:\\server\share\install.wim:1" or "C:\RepairSource\Windows". Useful with WSUS or without access to Windows Update. Multiple paths can be separated by semicolons.
+
+Use only the given source (/LimitAccess): does not contact Windows Update/WSUS.
+
+Timeout (minutes): the process is terminated if it exceeds this time.
+
+Disabled: DISM does not run.
+Not configured: RestoreHealth using Windows Update, 120-minute timeout.
+
+The output is written to WinAutoRepair.log and the detailed DISM log to WinAutoRepair-DISM.log (Intune logs folder).</string>
+      <string id="DismMode_Check">CheckHealth (quick, check only)</string>
+      <string id="DismMode_Scan">ScanHealth (full scan, no repair)</string>
+      <string id="DismMode_Restore">RestoreHealth (scan and repair)</string>
+      <string id="DismMode_Smart">Smart (ScanHealth, RestoreHealth only when needed)</string>
+
+      <string id="WAR_DismComponentCleanup">DISM - Component store cleanup (WinSxS)</string>
+      <string id="WAR_DismComponentCleanup_Help">Runs DISM /Online /Cleanup-Image /StartComponentCleanup after the repair, removing superseded component versions and freeing space in C:\Windows\WinSxS.
+
+Reset base (/ResetBase): removes ALL superseded versions. Frees more space, but updates installed so far can no longer be uninstalled. Use with care.
+
+Disabled or Not configured: component cleanup does not run.
+
+Registry: HKLM\Software\Policies\WinAutoRepair\ComponentCleanup.</string>
+
+      <string id="WAR_Sfc">SFC - System File Checker</string>
+      <string id="WAR_Sfc_Help">Configures System File Checker (sfc.exe).
+
+Modes:
+- /scannow (default): checks the integrity of all protected system files and repairs files with problems.
+- /verifyonly: checks only, no repair.
+
+The result (no violations, repaired, or could not repair) is read from the [SR] lines of CBS.log, regardless of the Windows display language, and written to WinAutoRepair.log. The [SR] lines of the run are copied to WinAutoRepair-SFC.log.
+
+Disabled: SFC does not run.
+Not configured: /scannow with a 90-minute timeout.</string>
+      <string id="SfcMode_ScanNow">/scannow (scan and repair)</string>
+      <string id="SfcMode_VerifyOnly">/verifyonly (scan only)</string>
+
+      <!-- 04 - Disk Cleanup -->
+      <string id="WAR_Cleanmgr">Disk Cleanup (cleanmgr) - Select files to delete</string>
+      <string id="WAR_Cleanmgr_Help">Runs Windows Disk Cleanup silently (cleanmgr.exe /sagerun) as SYSTEM, with the same items shown in the "Disk Cleanup" > "Clean up system files" window. Check the items to clean, exactly as you would in the window.
+
+Items not available on the device's Windows version are skipped automatically. WinAutoRepair writes the selection to HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\*\StateFlags4242 and runs cleanmgr /sagerun:4242. The freed space is written to the log.
+
+Warning:
+- "Previous Windows installation(s)", "Windows ESD installation files" and "Windows upgrade discarded files" prevent going back to the previous Windows version or resetting the PC from those sources.
+- "Windows Update Cleanup" can take a long time on the first run.
+- Per-user items (Recycle Bin, Thumbnails, Temporary files) run in the SYSTEM profile when executed as SYSTEM. To clean the Recycle Bin and Temp folder of ALL users, use the "Extended cleanup" policy.
+- The users' Downloads folder is never cleaned by this solution.
+
+Disabled or Not configured: Disk Cleanup does not run.</string>
+
+      <string id="WAR_ExtendedCleanup">Extended cleanup (Recycle Bin and Temp of all users)</string>
+      <string id="WAR_ExtendedCleanup_Help">Complements Disk Cleanup with cleanups that cleanmgr cannot reach when running as SYSTEM.
+
+Recycle Bin of all users: deletes Recycle Bin items on all fixed drives and for all users that were deleted more than N days ago (0 = empty everything).
+
+Temp of all profiles: deletes files in %LOCALAPPDATA%\Temp of every user profile not modified for more than N days.
+
+C:\Windows\Temp: deletes files not modified for more than N days.
+
+Files in use are skipped. Symbolic links and junctions are never followed (security).
+
+Disabled or Not configured: extended cleanup does not run.
+
+Registry: HKLM\Software\Policies\WinAutoRepair\ExtendedCleanup.</string>
+
+      <!-- 05 - Logging and restart -->
+      <string id="WAR_Logging">Execution logs</string>
+      <string id="WAR_Logging_Help">Configures WinAutoRepair logging.
+
+By default logs are written to C:\ProgramData\Microsoft\IntuneManagementExtension\Logs, in CMTrace format, and are automatically collected by the Intune "Collect diagnostics" action:
+- WinAutoRepair.log: main log (schedule, sync, results).
+- WinAutoRepair-DISM.log: detailed DISM log (warnings and errors).
+- WinAutoRepair-SFC.log: CBS.log [SR] lines of the last SFC run.
+
+Level: Normal logs start, end, results and changes; Verbose includes the full tool output and every hourly sync.
+
+Maximum size (MB) and history files: when the size is reached the log is archived (WinAutoRepair-yyyyMMdd-HHmmss.log) and the oldest files are deleted.
+
+Event log: writes an event to the "Application" log (source WinAutoRepair) at the end of each run: ID 1000 success, 1001 warning, 1002 failure, 1003 deferred/skipped. Useful for Log Analytics/Sentinel.
+
+Log folder: leave blank to use the Intune logs folder (recommended).
+
+Disabled or Not configured: Normal level, 5 MB, 3 files, event log, SFC and DISM details enabled.</string>
+      <string id="LogLevel_Normal">Normal</string>
+      <string id="LogLevel_Verbose">Verbose</string>
+
+      <string id="WAR_Reboot">Restart after repair</string>
+      <string id="WAR_Reboot_Help">Defines what to do when DISM or SFC report that a restart is required to complete the repair (exit code 3010 or pending restart).
+
+- Do not restart (default): only logs it. The repair completes at the next restart done by the user or by Windows Update.
+- Restart only if no user is signed in: safe for shared workstations and servers out of hours.
+- Restart with warning: shows the standard Windows warning to signed-in users and restarts after the defined time.
+
+Message: text shown in the restart warning (optional).
+
+Disabled or Not configured: do not restart.
+
+Registry: HKLM\Software\Policies\WinAutoRepair\Reboot.</string>
+      <string id="Reboot_Never">Do not restart (log only)</string>
+      <string id="Reboot_NoUser">Restart only if no user is signed in</string>
+      <string id="Reboot_Countdown">Restart with warning (countdown)</string>
+    </stringTable>
+
+    <presentationTable>
+      <presentation id="WAR_RunNow">
+        <textBox refId="RunNowToken">
+          <label>Token (change the value to trigger a new run):</label>
+        </textBox>
+      </presentation>
+
+      <presentation id="WAR_Schedule">
+        <dropdownList refId="Frequency" noSort="true" defaultItem="1">Frequency:</dropdownList>
+        <decimalTextBox refId="Hour" defaultValue="12" spinStep="1">Hour (0-23):</decimalTextBox>
+        <decimalTextBox refId="Minute" defaultValue="0" spinStep="5">Minute (0-59):</decimalTextBox>
+        <text>Weekdays (Weekly frequency):</text>
+        <checkBox refId="Sunday" defaultChecked="false">Sunday</checkBox>
+        <checkBox refId="Monday" defaultChecked="false">Monday</checkBox>
+        <checkBox refId="Tuesday" defaultChecked="false">Tuesday</checkBox>
+        <checkBox refId="Wednesday" defaultChecked="true">Wednesday</checkBox>
+        <checkBox refId="Thursday" defaultChecked="false">Thursday</checkBox>
+        <checkBox refId="Friday" defaultChecked="false">Friday</checkBox>
+        <checkBox refId="Saturday" defaultChecked="false">Saturday</checkBox>
+        <decimalTextBox refId="DayOfMonth" defaultValue="1" spinStep="1">Day of month (Monthly frequency; 29-31 = last day):</decimalTextBox>
+        <decimalTextBox refId="RandomDelayMinutes" defaultValue="30" spinStep="5">Maximum random delay (minutes, 0 = disabled):</decimalTextBox>
+      </presentation>
+
+      <presentation id="WAR_Resilience">
+        <checkBox refId="RunIfMissed" defaultChecked="true">Run at the next boot/power-on if the schedule is missed (device off, sleeping or conditions not met)</checkBox>
+        <checkBox refId="ResumeAfterInterruption" defaultChecked="true">Run again at the next boot if the run is interrupted (restart, shutdown or power loss)</checkBox>
+        <decimalTextBox refId="StartupDelayMinutes" defaultValue="10" spinStep="1">Delay after boot/resume (minutes):</decimalTextBox>
+        <decimalTextBox refId="MaxResumeAttempts" defaultValue="3" spinStep="1">Maximum resume attempts:</decimalTextBox>
+        <checkBox refId="WakeToRun" defaultChecked="false">Wake the computer from sleep to run at the scheduled time</checkBox>
+      </presentation>
+
+      <presentation id="WAR_Conditions">
+        <checkBox refId="AllowOnBattery" defaultChecked="false">Allow running on battery</checkBox>
+        <decimalTextBox refId="MinBatteryPercent" defaultValue="40" spinStep="5">Minimum battery (%) when allowed on battery:</decimalTextBox>
+        <decimalTextBox refId="MinFreeSpaceGB" defaultValue="2" spinStep="1">Minimum free space on the system drive (GB, 0 = do not check):</decimalTextBox>
+        <decimalTextBox refId="MaxRuntimeHours" defaultValue="4" spinStep="1">Maximum run time (hours):</decimalTextBox>
+        <checkBox refId="DeferIfRebootPending" defaultChecked="true">Defer DISM/SFC until after the next restart if a restart is pending</checkBox>
+      </presentation>
+
+      <presentation id="WAR_RepairOrder">
+        <dropdownList refId="Order" noSort="true" defaultItem="0">Sequence:</dropdownList>
+      </presentation>
+
+      <presentation id="WAR_Dism">
+        <dropdownList refId="Mode" noSort="true" defaultItem="2">DISM mode:</dropdownList>
+        <textBox refId="Source">
+          <label>Repair source (/Source) - optional:</label>
+        </textBox>
+        <checkBox refId="LimitAccess" defaultChecked="false">Use only the given source (/LimitAccess - do not contact Windows Update)</checkBox>
+        <decimalTextBox refId="TimeoutMinutes" defaultValue="120" spinStep="10">Timeout (minutes):</decimalTextBox>
+      </presentation>
+
+      <presentation id="WAR_DismComponentCleanup">
+        <checkBox refId="ResetBase" defaultChecked="false">Reset base (/ResetBase) - current updates can no longer be uninstalled</checkBox>
+        <decimalTextBox refId="TimeoutMinutes" defaultValue="90" spinStep="10">Timeout (minutes):</decimalTextBox>
+      </presentation>
+
+      <presentation id="WAR_Sfc">
+        <dropdownList refId="Mode" noSort="true" defaultItem="0">SFC mode:</dropdownList>
+        <decimalTextBox refId="TimeoutMinutes" defaultValue="90" spinStep="10">Timeout (minutes):</decimalTextBox>
+      </presentation>
+
+      <presentation id="WAR_Cleanmgr">
+        <text>Files to delete (same as Disk Cleanup > Clean up system files):</text>
+        <checkBox refId="TemporarySetupFiles" defaultChecked="true">Temporary Setup Files</checkBox>
+        <checkBox refId="DownloadedProgramFiles" defaultChecked="true">Downloaded Program Files</checkBox>
+        <checkBox refId="InternetCacheFiles" defaultChecked="true">Temporary Internet Files</checkBox>
+        <checkBox refId="WindowsErrorReporting" defaultChecked="true">Windows error reports and feedback diagnostics</checkBox>
+        <checkBox refId="DeliveryOptimization" defaultChecked="true">Delivery Optimization Files</checkBox>
+        <checkBox refId="TemporaryFiles" defaultChecked="true">Temporary files</checkBox>
+        <checkBox refId="ThumbnailCache" defaultChecked="true">Thumbnails</checkBox>
+        <checkBox refId="DirectXShaderCache" defaultChecked="true">DirectX Shader Cache</checkBox>
+        <checkBox refId="WindowsDefender" defaultChecked="true">Microsoft Defender Antivirus (non-critical files)</checkBox>
+        <checkBox refId="SetupLogFiles" defaultChecked="true">Setup log files and Windows upgrade log files</checkBox>
+        <checkBox refId="MemoryDumps" defaultChecked="true">System error memory dump files (dump and minidump)</checkBox>
+        <checkBox refId="OldChkDskFiles" defaultChecked="true">Old ChkDsk files</checkBox>
+        <checkBox refId="RetailDemo" defaultChecked="true">RetailDemo Offline Content</checkBox>
+        <checkBox refId="ActiveSetupTemp" defaultChecked="true">Active Setup temporary folders</checkBox>
+        <checkBox refId="BranchCache" defaultChecked="true">BranchCache</checkBox>
+        <checkBox refId="FeedbackHub" defaultChecked="true">Feedback Hub archive log files</checkBox>
+        <checkBox refId="DiagnosticDataViewer" defaultChecked="true">Diagnostic Data Viewer database files</checkBox>
+        <checkBox refId="OfflinePages" defaultChecked="true">Offline webpages</checkBox>
+        <checkBox refId="TemporarySyncFiles" defaultChecked="true">Temporary sync files</checkBox>
+        <checkBox refId="ContentIndexer" defaultChecked="false">Old Content Indexer files</checkBox>
+        <checkBox refId="UpdateCleanup" defaultChecked="true">Windows Update Cleanup</checkBox>
+        <checkBox refId="RecycleBin" defaultChecked="false">Recycle Bin (SYSTEM profile - for all users use Extended cleanup)</checkBox>
+        <checkBox refId="DeviceDriverPackages" defaultChecked="false">Old device driver packages</checkBox>
+        <checkBox refId="LanguagePacks" defaultChecked="false">Unused language resources</checkBox>
+        <checkBox refId="UserFileVersions" defaultChecked="false">User file versions (File History)</checkBox>
+        <checkBox refId="UpgradeDiscardedFiles" defaultChecked="false">Windows upgrade discarded files (CAUTION)</checkBox>
+        <checkBox refId="WindowsESDFiles" defaultChecked="false">Windows ESD installation files (CAUTION: prevents Reset this PC from this source)</checkBox>
+        <checkBox refId="PreviousInstallations" defaultChecked="false">Previous Windows installation(s) - Windows.old (CAUTION: prevents rollback)</checkBox>
+        <decimalTextBox refId="TimeoutMinutes" defaultValue="60" spinStep="5">Disk Cleanup timeout (minutes):</decimalTextBox>
+      </presentation>
+
+      <presentation id="WAR_ExtendedCleanup">
+        <checkBox refId="RecycleBinAllUsers" defaultChecked="false">Empty the Recycle Bin of all users (all fixed drives)</checkBox>
+        <decimalTextBox refId="RecycleBinAgeDays" defaultValue="30" spinStep="1">Only items deleted more than (days, 0 = all):</decimalTextBox>
+        <checkBox refId="UserTempAllProfiles" defaultChecked="true">Clean the Temp folder of all user profiles</checkBox>
+        <checkBox refId="WindowsTemp" defaultChecked="true">Clean C:\Windows\Temp</checkBox>
+        <decimalTextBox refId="TempAgeDays" defaultValue="7" spinStep="1">Only temporary files not modified for more than (days):</decimalTextBox>
+      </presentation>
+
+      <presentation id="WAR_Logging">
+        <dropdownList refId="Level" noSort="true" defaultItem="0">Log level:</dropdownList>
+        <decimalTextBox refId="MaxLogSizeMB" defaultValue="5" spinStep="1">Maximum log size (MB):</decimalTextBox>
+        <decimalTextBox refId="LogArchives" defaultValue="3" spinStep="1">History files kept:</decimalTextBox>
+        <checkBox refId="EventLog" defaultChecked="true">Write the result to the Windows Event Log (Application, source WinAutoRepair)</checkBox>
+        <checkBox refId="CollectSfcDetails" defaultChecked="true">Copy CBS.log [SR] lines to WinAutoRepair-SFC.log</checkBox>
+        <checkBox refId="CollectDismLog" defaultChecked="true">Write the detailed DISM log to WinAutoRepair-DISM.log</checkBox>
+        <textBox refId="LogDirectory">
+          <label>Log folder (blank = Intune logs folder):</label>
+        </textBox>
+      </presentation>
+
+      <presentation id="WAR_Reboot">
+        <dropdownList refId="Behavior" noSort="true" defaultItem="0">When a restart is required:</dropdownList>
+        <decimalTextBox refId="CountdownMinutes" defaultValue="30" spinStep="5">Warning time before restart (minutes):</decimalTextBox>
+        <textBox refId="Message">
+          <label>Message shown to the user (optional):</label>
+        </textBox>
+      </presentation>
+    </presentationTable>
+  </resources>
+</policyDefinitionResources>
