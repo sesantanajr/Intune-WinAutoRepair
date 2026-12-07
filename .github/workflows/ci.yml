@@ -88,8 +88,10 @@ jobs:
         run: |
           $out = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\war-logs" -Force
           Copy-Item "$env:ProgramData\Microsoft\IntuneManagementExtension\Logs\WinAutoRepair*" $out -ErrorAction SilentlyContinue
-          Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'WinAutoRepair' } -ErrorAction SilentlyContinue |
-            Select-Object TimeCreated, Id, LevelDisplayName, Message | Format-List | Out-File "$out\events.txt"
+          try {
+            Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'WinAutoRepair' } -ErrorAction Stop |
+              Select-Object TimeCreated, Id, LevelDisplayName, Message | Format-List | Out-File "$out\events.txt"
+          } catch { }
           Get-ScheduledTask -TaskPath '\WinAutoRepair\' -ErrorAction SilentlyContinue | ForEach-Object { Export-ScheduledTask -TaskPath $_.TaskPath -TaskName $_.TaskName | Out-File "$out\$($_.TaskName).xml" }
 
       - name: Upload logs

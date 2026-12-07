@@ -174,9 +174,15 @@ Describe 'Execução real como SYSTEM' {
         Get-St 'RunState' | Should -Be 'Idle'
     }
 
-    It 'Gera WinAutoRepair-SFC.log, WinAutoRepair-DISM.log e o resumo no log principal' {
+    It 'Gera WinAutoRepair-SFC.log, WinAutoRepair-DISM.log, WinAutoRepair-Status.json e o resumo no log principal' {
         Test-Path (Join-Path $LogDir 'WinAutoRepair-SFC.log') | Should -BeTrue
-        Test-Path (Join-Path $LogDir 'WinAutoRepair-DISM.log') | Should -BeTrue
+        $dismLog = Get-Item -LiteralPath (Join-Path $LogDir 'WinAutoRepair-DISM.log')
+        $dismLog.Length | Should -BeGreaterThan 50
+        $statusJsonPath = Join-Path $LogDir 'WinAutoRepair-Status.json'
+        Test-Path -LiteralPath $statusJsonPath | Should -BeTrue
+        $statusObj = Get-Content -LiteralPath $statusJsonPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $statusObj.engineVersion | Should -Not -BeNullOrEmpty
+        $statusObj.lastRun.reason | Should -Be 'RunNow'
         $log = Get-LogText
         $log | Should -Match 'Início da manutenção WinAutoRepair'
         $log | Should -Match 'NT AUTHORITY\\SYSTEM|AUTORIDADE NT\\SISTEMA'
@@ -299,21 +305,43 @@ Describe 'Resiliência (execuções interrompidas, perdidas e adiadas)' {
     }
 }
 
-Describe 'Status e desinstalação' {
-    It 'Exibe o status' {
+Describe 'Status, scripts do Intune e desinstalação' {
+    It 'Exibe o status em texto e em JSON' {
         $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Engine -Mode Status 6>&1 | Out-String
         $LASTEXITCODE | Should -Be 0
         Write-Host $out
         $out | Should -Match 'PoliticaHabilitada'
         $out | Should -Match 'UltimoResultado'
+
+        $jsonOut = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Engine -Mode Status -Json | Out-String
+        $LASTEXITCODE | Should -Be 0
+        $parsed = $jsonOut | ConvertFrom-Json
+        $parsed.PoliticaHabilitada | Should -BeTrue
     }
 
-    It 'Desinstala removendo tarefas, arquivos, estado e StateFlags (mantém os logs)' {
+    It 'Scripts do Intune (Detecção Win32 e Conformidade) validam a instalação ativa' {
+        $null = Enable-ScheduledTask -TaskPath $TaskPath -TaskName 'WinAutoRepair - Sync'
+        $detOut = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'Intune\Win32App\Detect-WinAutoRepair.ps1') | Out-String
+        $LASTEXITCODE | Should -Be 0
+        $detOut | Should -Match 'installed'
+
+        $compOut = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'Intune\Compliance\Discover-WinAutoRepairCompliance.ps1') | Out-String
+        $LASTEXITCODE | Should -Be 0
+        $comp = $compOut.Trim() | ConvertFrom-Json
+        $comp.EngineInstalled | Should -BeTrue
+        $comp.SyncTaskReady | Should -BeTrue
+        $comp.LastRunHealthy | Should -BeTrue
+        $comp.DaysSinceLastSuccess | Should -BeLessOrEqual 1
+    }
+
+    It 'Desinstala removendo tarefas, arquivos, estado e StateFlags (mantém os logs e registra evento 1021)' {
         Invoke-Engine -Arguments @('-Mode', 'Uninstall') | Should -Be 0
         Get-ScheduledTask -TaskPath $TaskPath -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
         Test-Path (Split-Path $Engine) | Should -BeFalse
         Test-Path $StateKey | Should -BeFalse
         (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Temporary Files' -ErrorAction SilentlyContinue).StateFlags4242 | Should -BeNullOrEmpty
         Test-Path $LogFile | Should -BeTrue
+        $ev = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'WinAutoRepair'; Id = 1021 } -MaxEvents 1 -ErrorAction SilentlyContinue
+        $ev | Should -Not -BeNullOrEmpty
     }
 }

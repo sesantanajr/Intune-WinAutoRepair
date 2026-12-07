@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>CMTrace - WinAutoRepair.log</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    width: 1180px;
+    height: 640px;
+    background: #e5e9f0;
+    padding: 0;
+    font-family: "Segoe UI", "Noto Sans", "DejaVu Sans", sans-serif;
+    font-size: 12px;
+    color: #111;
+    overflow: hidden;
+  }
+  .window {
+    width: 1180px;
+    height: 640px;
+    background: #f0f0f0;
+    border: 1px solid #5c6773;
+    display: flex;
+    flex-direction: column;
+  }
+  .titlebar {
+    height: 31px;
+    background: #ffffff;
+    border-bottom: 1px solid #d6d6d6;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-left: 10px;
+  }
+  .title-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: #1f1f1f;
+  }
+  .app-icon {
+    width: 16px;
+    height: 16px;
+    background: linear-gradient(135deg, #0078d4, #004e8c);
+    border-radius: 2px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    font-weight: 700;
+    font-size: 10px;
+  }
+  .win-controls {
+    display: flex;
+    height: 100%;
+  }
+  .win-btn {
+    width: 45px;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #333;
+    font-size: 13px;
+  }
+  .win-btn.close { background: #e81123; color: #fff; }
+  .menubar {
+    height: 24px;
+    background: #f8f8f8;
+    border-bottom: 1px solid #dcdcdc;
+    display: flex;
+    align-items: center;
+    padding: 0 8px;
+    gap: 14px;
+    color: #222;
+  }
+  .toolbar {
+    height: 28px;
+    background: #f2f3f5;
+    border-bottom: 1px solid #cccccc;
+    display: flex;
+    align-items: center;
+    padding: 0 10px;
+    gap: 10px;
+    color: #444;
+    font-size: 11px;
+  }
+  .toolbar .pill {
+    background: #ffffff;
+    border: 1px solid #c5c9d0;
+    border-radius: 2px;
+    padding: 2px 7px;
+    color: #1c4e80;
+    font-weight: 600;
+  }
+  .grid-wrap {
+    flex: 1;
+    background: #ffffff;
+    border: 1px solid #a0a0a0;
+    margin: 4px 4px 0 4px;
+    overflow: hidden;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+    font-family: "Segoe UI", "Noto Sans", sans-serif;
+    font-size: 12px;
+  }
+  thead th {
+    background: linear-gradient(180deg, #ffffff 0%, #eaeaea 100%);
+    border-right: 1px solid #cfcfcf;
+    border-bottom: 1px solid #b5b5b5;
+    text-align: left;
+    font-weight: 600;
+    padding: 4px 7px;
+    color: #222;
+  }
+  tbody td {
+    padding: 3px 7px;
+    border-bottom: 1px solid #efefef;
+    border-right: 1px solid #f1f1f1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  tr.warn td {
+    background: #fff799;
+    color: #111;
+  }
+  tr.err td {
+    background: #f85149;
+    color: #ffffff;
+    font-weight: 600;
+  }
+  tr.selected td {
+    background: #0078d7 !important;
+    color: #ffffff !important;
+  }
+  .details {
+    height: 118px;
+    margin: 4px;
+    background: #ffffff;
+    border: 1px solid #a0a0a0;
+    display: flex;
+    flex-direction: column;
+  }
+  .details-hdr {
+    background: #efefef;
+    border-bottom: 1px solid #d0d0d0;
+    padding: 3px 8px;
+    font-size: 11px;
+    font-weight: 600;
+    color: #333;
+  }
+  .details-body {
+    padding: 7px 10px;
+    font-family: "Consolas", "Noto Sans Mono", "DejaVu Sans Mono", monospace;
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: #181818;
+    white-space: pre-wrap;
+  }
+  .statusbar {
+    height: 23px;
+    background: #f0f0f0;
+    border-top: 1px solid #cccccc;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px;
+    font-size: 11px;
+    color: #333;
+  }
+</style>
+</head>
+<body>
+<div class="window">
+  <div class="titlebar">
+    <div class="title-left">
+      <span class="app-icon">CM</span>
+      <span>C:\ProgramData\Microsoft\IntuneManagementExtension\Logs\WinAutoRepair.log - Configuration Manager Trace Log Tool</span>
+    </div>
+    <div class="win-controls">
+      <div class="win-btn">&#8211;</div>
+      <div class="win-btn">&#9633;</div>
+      <div class="win-btn close">&#10005;</div>
+    </div>
+  </div>
+  <div class="menubar">
+    <span><u>F</u>ile</span>
+    <span><u>T</u>ools</span>
+    <span><u>W</u>indow</span>
+    <span><u>H</u>elp</span>
+  </div>
+  <div class="toolbar">
+    <span class="pill">Formato: CMTrace / OneTrace (UTF-8 BOM)</span>
+    <span>Pasta: C:\ProgramData\Microsoft\IntuneManagementExtension\Logs</span>
+    <span>&#183;</span>
+    <span>Coletado automaticamente por "Coletar diagnóstico" no Intune</span>
+  </div>
+
+  <div class="grid-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th style="width: 61%">Log Text</th>
+          <th style="width: 11%">Component</th>
+          <th style="width: 18%">Date/Time</th>
+          <th style="width: 10%">Thread</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Instalando WinAutoRepair 1.0.0 em 'C:\Program Files\WinAutoRepair'.</td>
+          <td>Install</td>
+          <td>12/07/2026 12:42:20.568</td>
+          <td>5096 (0x13E8)</td>
+        </tr>
+        <tr>
+          <td>Tarefa '\WinAutoRepair\WinAutoRepair - Sync' registrada (inicialização, retomada e a cada hora).</td>
+          <td>Install</td>
+          <td>12/07/2026 12:42:21.029</td>
+          <td>5096 (0x13E8)</td>
+        </tr>
+        <tr>
+          <td>Tarefa de manutenção criada: Semanal (Seg, Qua, Sex) às 02:00, atraso aleatório de até 30 min.</td>
+          <td>Sync</td>
+          <td>12/07/2026 12:42:21.492</td>
+          <td>5096 (0x13E8)</td>
+        </tr>
+        <tr>
+          <td>==== Início da manutenção WinAutoRepair 1.0.0 | motivo: Scheduled | escopo: All | conta: NT AUTHORITY\SYSTEM ====</td>
+          <td>Run</td>
+          <td>12/07/2026 12:42:22.817</td>
+          <td>7848 (0x1EA8)</td>
+        </tr>
+        <tr>
+          <td>Executando: dism.exe /Online /Cleanup-Image /RestoreHealth /English /NoRestart /LogPath:"...\WinAutoRepair-DISM.log" /LogLevel:3</td>
+          <td>DISM</td>
+          <td>12/07/2026 12:42:22.905</td>
+          <td>7848 (0x1EA8)</td>
+        </tr>
+        <tr>
+          <td>DISM RestoreHealth: Success - Operação de restauração concluída com êxito. (duração 8m01s)</td>
+          <td>DISM</td>
+          <td>12/07/2026 12:50:24.247</td>
+          <td>7848 (0x1EA8)</td>
+        </tr>
+        <tr>
+          <td>Executando: sfc.exe /scannow (tempo limite: 90 min)</td>
+          <td>SFC</td>
+          <td>12/07/2026 12:50:24.417</td>
+          <td>7848 (0x1EA8)</td>
+        </tr>
+        <tr class="warn">
+          <td>SFC: Warning - Arquivos corrompidos encontrados e reparados com êxito. (duração 1m20s)</td>
+          <td>SFC</td>
+          <td>12/07/2026 12:51:45.399</td>
+          <td>7848 (0x1EA8)</td>
+        </tr>
+        <tr>
+          <td>Itens selecionados (20): Active Setup Temp Folders; D3D Shader Cache; Delivery Optimization Files; Setup Log Files; Temporary Files; Update Cleanup...</td>
+          <td>Cleanmgr</td>
+          <td>12/07/2026 12:51:45.435</td>
+          <td>7848 (0x1EA8)</td>
+        </tr>
+        <tr>
+          <td>Limpeza de Disco: Success - Espaço liberado: 82.9 MB. (duração 34m53s)</td>
+          <td>Cleanmgr</td>
+          <td>12/07/2026 13:26:39.189</td>
+          <td>7848 (0x1EA8)</td>
+        </tr>
+        <tr>
+          <td>Lixeira de todos os usuários (&gt; 30 dias): 0 arquivos, 0 bytes, 0 ignorados.</td>
+          <td>Cleanup</td>
+          <td>12/07/2026 13:26:39.224</td>
+          <td>7848 (0x1EA8)</td>
+        </tr>
+        <tr>
+          <td>Temp de todos os perfis (&gt; 7 dias): 42 arquivos, 245.3 MB, 0 ignorados.</td>
+          <td>Cleanup</td>
+          <td>12/07/2026 13:26:39.313</td>
+          <td>7848 (0x1EA8)</td>
+        </tr>
+        <tr class="selected">
+          <td>Resumo: DISM RestoreHealth=Success/Repaired | SFC=Repaired | Cleanmgr=Success 82.9 MB | Limpeza estendida=Success 245.3 MB</td>
+          <td>Run</td>
+          <td>12/07/2026 13:26:39.470</td>
+          <td>7848 (0x1EA8)</td>
+        </tr>
+        <tr>
+          <td>Espaço total liberado: 328.2 MB</td>
+          <td>Run</td>
+          <td>12/07/2026 13:26:39.474</td>
+          <td>7848 (0x1EA8)</td>
+        </tr>
+        <tr class="warn">
+          <td>==== Manutenção concluída: Warning | duração 44m16s ====</td>
+          <td>Run</td>
+          <td>12/07/2026 13:26:39.476</td>
+          <td>7848 (0x1EA8)</td>
+        </tr>
+        <tr class="warn">
+          <td>A manutenção iniciada em 2026-12-07 02:00 foi interrompida por reinicialização/desligamento. Retomando (tentativa 1 de 3).</td>
+          <td>Sync</td>
+          <td>12/07/2026 13:37:40.422</td>
+          <td>1292 (0x050C)</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="details">
+    <div class="details-hdr">Entry Details — WinAutoRepair.ps1 (type="2" Warning · Component="Run" · Thread=7848)</div>
+    <div class="details-body">Resumo: DISM RestoreHealth=Success/Repaired | SFC=Repaired | Cleanmgr=Success 82.9 MB | Limpeza estendida=Success 245.3 MB
+Arquivos auxiliares gerados na pasta do IME: WinAutoRepair-DISM.log · WinAutoRepair-SFC.log · WinAutoRepair-Status.json</div>
+  </div>
+
+  <div class="statusbar">
+    <span>Ready — Monitoring C:\ProgramData\Microsoft\IntuneManagementExtension\Logs\WinAutoRepair.log</span>
+    <span>16 entries shown · 0 error(s), 3 warning(s)</span>
+  </div>
+</div>
+</body>
+</html>

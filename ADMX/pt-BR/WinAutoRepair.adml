@@ -197,14 +197,15 @@ Registro: HKLM\Software\Policies\WinAutoRepair\ExtendedCleanup.</string>
 
 Por padrão os logs são gravados em C:\ProgramData\Microsoft\IntuneManagementExtension\Logs, no formato CMTrace, e são coletados automaticamente pela ação "Coletar diagnóstico" do Intune:
 - WinAutoRepair.log: log principal (agendamento, sincronização, resultados).
-- WinAutoRepair-DISM.log: log detalhado do DISM (avisos e erros).
+- WinAutoRepair-DISM.log: log detalhado do DISM (informações, avisos e erros).
 - WinAutoRepair-SFC.log: linhas [SR] do CBS.log da última execução do SFC.
+- WinAutoRepair-Status.json: resumo estruturado em JSON da última execução e estado atual.
 
 Nível: Normal registra início, fim, resultados e alterações; Detalhado inclui a saída completa das ferramentas e cada sincronização horária.
 
 Tamanho máximo (MB) e arquivos de histórico: ao atingir o tamanho, o log é arquivado (WinAutoRepair-aaaaMMdd-HHmmss.log) e os mais antigos são excluídos.
 
-Log de eventos: grava um evento no log "Aplicativo" (origem WinAutoRepair) ao final de cada execução: ID 1000 sucesso, 1001 aviso, 1002 falha, 1003 adiado/ignorado. Útil para Log Analytics/Sentinel.
+Log de eventos: grava eventos no log "Aplicativo" (origem WinAutoRepair): ID 1000 sucesso, 1001 aviso, 1002 falha, 1003 adiado/ignorado, 1010 iniciada, 1020 instalado, 1021 removido. Útil para Log Analytics/Sentinel.
 
 Pasta de logs: deixe em branco para usar a pasta de logs do Intune (recomendado).
 

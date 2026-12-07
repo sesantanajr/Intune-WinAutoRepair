@@ -433,6 +433,25 @@ Describe 'Utilitários' {
         ConvertFrom-WarIso 'lixo' | Should -BeNullOrEmpty
     }
 
+    It 'Update-WarCoveredOccurrence avança LastCoveredOccurrence sem nunca retroceder' {
+        $script:mockCovered = $null
+        Mock Get-WarStateDate { return $script:mockCovered }
+        Mock Set-WarState { param($Name, $Value) if ($Name -eq 'LastCoveredOccurrence') { $script:mockCovered = ConvertFrom-WarIso $Value } }
+
+        $t1 = ([datetime]'2026-12-07T03:30:00').ToUniversalTime()
+        $tOlder = ([datetime]'2026-12-06T12:37:00').ToUniversalTime()
+        $tNewer = ([datetime]'2026-12-08T03:30:00').ToUniversalTime()
+
+        Update-WarCoveredOccurrence -Occurrence $t1
+        $script:mockCovered | Should -Be $t1
+
+        Update-WarCoveredOccurrence -Occurrence $tOlder
+        $script:mockCovered | Should -Be $t1
+
+        Update-WarCoveredOccurrence -Occurrence $tNewer
+        $script:mockCovered | Should -Be $tNewer
+    }
+
     It 'Códigos de erro do DISM em hexadecimal' {
         Get-WarHex -2146498529 | Should -Be '0x800F081F'
         Get-WarHex 3010 | Should -Be '0x00000BC2'
@@ -492,5 +511,46 @@ Describe 'Codificação dos arquivos' {
     It 'Versão do mecanismo é igual à exigida pelo script de detecção' {
         $detect = Get-Content -Raw -LiteralPath (Join-Path $Root 'Intune/Win32App/Detect-WinAutoRepair.ps1')
         $detect | Should -Match ("RequiredVersion = '{0}'" -f [regex]::Escape($Script:WarVersion))
+    }
+
+    It 'Regras JSON de Conformidade Personalizada do Intune são válidas e correspondem ao script de descoberta' {
+        $rulesPath = Join-Path $Root 'Intune/Compliance/WinAutoRepair-ComplianceRules.json'
+        $discoverPath = Join-Path $Root 'Intune/Compliance/Discover-WinAutoRepairCompliance.ps1'
+        $rulesObj = Get-Content -Raw -LiteralPath $rulesPath -Encoding UTF8 | ConvertFrom-Json
+        $discoverText = Get-Content -Raw -LiteralPath $discoverPath -Encoding UTF8
+        $rulesObj.Rules.Count | Should -Be 4
+        foreach ($rule in $rulesObj.Rules) {
+            $discoverText | Should -Match ([regex]::Escape($rule.SettingName))
+            @($rule.RemediationStrings | ForEach-Object { $_.Language }) | Should -Contain 'en_US'
+            @($rule.RemediationStrings | ForEach-Object { $_.Language }) | Should -Contain 'pt_BR'
+        }
+    }
+
+    It 'Export-WarStatusJson grava um arquivo JSON válido sem BOM na pasta de logs' {
+        $tmpDir = Join-Path ([IO.Path]::GetTempPath()) ("war-json-{0}" -f [guid]::NewGuid())
+        $null = New-Item -ItemType Directory -Path $tmpDir -Force
+        try {
+            $Script:LogDir = $tmpDir
+            $pol = @{}
+            foreach ($e in $Script:PolicySchema) {
+                if (-not $pol.ContainsKey($e.Section)) { $pol[$e.Section] = @{} }
+                $pol[$e.Section][$e.Name] = ConvertTo-WarPolicyValue -Entry $e -Raw $null
+            }
+            $pol.Schedule.Days = @('Wednesday')
+            $step = [pscustomobject]@{ Name = 'DISM CheckHealth'; Status = 'Success'; ExitCode = 0; Detail = 'OK'; RebootRequired = $false; Health = 'Healthy'; Duration = [timespan]::FromSeconds(2) }
+            Export-WarStatusJson -Policy $pol -Steps @($step) -RunStart (Get-Date).AddSeconds(-2) -Duration ([timespan]::FromSeconds(2)) -Overall 'Success' -Reason 'Scheduled' -Scope 'All' -Summary 'DISM CheckHealth=Success/Healthy' -FreedBytes 1048576 -RebootRequired $false
+            $jsonPath = Join-Path $tmpDir 'WinAutoRepair-Status.json'
+            Test-Path -LiteralPath $jsonPath | Should -BeTrue
+            $bytes = [IO.File]::ReadAllBytes($jsonPath)
+            $bytes[0] | Should -Be 0x7B # '{' sem BOM
+            $parsed = [IO.File]::ReadAllText($jsonPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+            $parsed.engineVersion | Should -Be $Script:WarVersion
+            $parsed.lastRun.result | Should -Be 'Success'
+            $parsed.lastRun.steps[0].health | Should -Be 'Healthy'
+        }
+        finally {
+            $Script:LogDir = $null
+            Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
     }
 }

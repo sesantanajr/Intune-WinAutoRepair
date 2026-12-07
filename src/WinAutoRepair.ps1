@@ -34,6 +34,9 @@
 .PARAMETER Force
     Somente com -Mode Run: executa imediatamente, ignorando o agendamento e as condições de energia/espaço.
 
+.PARAMETER Json
+    Somente com -Mode Status: exibe o status em JSON estruturado (compatível com ConvertFrom-Json).
+
 .EXAMPLE
     powershell.exe -ExecutionPolicy Bypass -File .\WinAutoRepair.ps1 -Mode Install
 
@@ -54,7 +57,9 @@ param(
     [ValidateSet('Manual', 'Scheduled', 'Task')]
     [string]$Trigger = 'Manual',
 
-    [switch]$Force
+    [switch]$Force,
+
+    [switch]$Json
 )
 
 # =====================================================================================================
@@ -81,6 +86,7 @@ $Script:War = @{
     LogName        = 'WinAutoRepair.log'
     DismLogName    = 'WinAutoRepair-DISM.log'
     SfcLogName     = 'WinAutoRepair-SFC.log'
+    StatusJsonName = 'WinAutoRepair-Status.json'
     SageSet        = 4242
     VolumeCaches   = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches'
     EventSource    = 'WinAutoRepair'
@@ -300,6 +306,17 @@ function ConvertFrom-WarIso {
 }
 
 function Get-WarStateDate { param([string]$Name) return ConvertFrom-WarIso (Get-WarState -Name $Name -Default '') }
+
+function Update-WarCoveredOccurrence {
+    <# Avança LastCoveredOccurrence sem nunca retroceder no tempo. #>
+    param($Occurrence)
+    if ($null -eq $Occurrence) { return }
+    $occUtc = ([datetime]$Occurrence).ToUniversalTime()
+    $prev = Get-WarStateDate -Name 'LastCoveredOccurrence'
+    if (-not $prev -or $occUtc -gt $prev) {
+        Set-WarState -Name 'LastCoveredOccurrence' -Value (ConvertTo-WarIso $occUtc)
+    }
+}
 
 function Format-WarBytes {
     param([double]$Bytes)
@@ -966,7 +983,7 @@ function Invoke-WarDism {
     $arguments += ' /English'
     if ($Operation -in @('RestoreHealth', 'StartComponentCleanup')) { $arguments += ' /NoRestart' }
     if ($Policy.Logging.CollectDismLog -and $Script:LogDir) {
-        $arguments += (' /LogPath:"{0}" /LogLevel:2' -f (Join-Path $Script:LogDir $Script:War.DismLogName))
+        $arguments += (' /LogPath:"{0}" /LogLevel:3' -f (Join-Path $Script:LogDir $Script:War.DismLogName))
     }
 
     Write-WarLog "Executando: dism.exe $arguments (tempo limite: $timeout min)" -Component $component
@@ -1356,7 +1373,7 @@ function Invoke-WarRun {
                 $onTime = (($nowLocal - $lastOcc).TotalMinutes -le ($Policy.Schedule.RandomDelayMinutes + 15))
                 if (-not $onTime -and -not $Policy.Resilience.RunIfMissed) {
                     Write-WarLog ("Ocorrência de {0:yyyy-MM-dd HH:mm} perdida e a política não permite execução de recuperação. Aguardando a próxima." -f $lastOcc) -Level Warning
-                    Set-WarState -Name 'LastCoveredOccurrence' -Value (ConvertTo-WarIso $lastOcc)
+                    Update-WarCoveredOccurrence -Occurrence $lastOcc
                     Set-WarState -Name 'PendingReason' -Value $null
                     return 0
                 }
@@ -1516,12 +1533,12 @@ function Invoke-WarRun {
         Set-WarState -Name 'LastRunFreedBytes' -Value ([string]$freed)
         Set-WarState -Name 'LastRunRebootRequired' -Value ([int]$rebootRequired)
         if ($overall -ne 'Failed') { Set-WarState -Name 'LastSuccessUtc' -Value (ConvertTo-WarIso (Get-Date)) }
-        if ($occurrence) {
-            $prev = Get-WarStateDate -Name 'LastCoveredOccurrence'
-            if (-not $prev -or $occurrence -gt $prev) { Set-WarState -Name 'LastCoveredOccurrence' -Value (ConvertTo-WarIso $occurrence) }
-        }
+        Update-WarCoveredOccurrence -Occurrence $occurrence
+        Set-WarState -Name 'RunOccurrence' -Value $null
         Set-WarState -Name 'ResumeAttempts' -Value 0
         Set-WarState -Name 'RunState' -Value 'Idle'
+
+        Export-WarStatusJson -Policy $Policy -Steps $steps -RunStart $runStart -Duration $duration -Overall $overall -Reason $reason -Scope $scope -Summary $summary -FreedBytes $freed -RebootRequired $rebootRequired
 
         $level = switch ($overall) { 'Failed' { 'Error' } 'Warning' { 'Warning' } default { 'Info' } }
         Write-WarLog ("Resumo: {0}" -f $summary) -Level $level
@@ -1542,8 +1559,8 @@ function Invoke-WarRun {
             Set-WarState -Name 'LastRunResult' -Value 'Failed'
             Set-WarState -Name 'LastRunSummary' -Value ("Erro inesperado: {0}" -f $_.Exception.Message)
             Set-WarState -Name 'LastRunEndUtc' -Value (ConvertTo-WarIso (Get-Date))
-            $occ = Get-WarStateDate -Name 'RunOccurrence'
-            if ($occ) { Set-WarState -Name 'LastCoveredOccurrence' -Value (ConvertTo-WarIso $occ) }
+            Update-WarCoveredOccurrence -Occurrence (Get-WarStateDate -Name 'RunOccurrence')
+            Set-WarState -Name 'RunOccurrence' -Value $null
             Set-WarState -Name 'RunState' -Value 'Idle'
             Set-WarState -Name 'PendingReason' -Value $null
         }
@@ -1565,9 +1582,14 @@ function Invoke-WarSync {
     try {
         Set-WarState -Name 'LastSyncUtc' -Value (ConvertTo-WarIso (Get-Date))
         $maintenance = Get-WarTask -TaskName $Script:War.TaskRun
+        # Nunca altera/remove a tarefa de manutenção durante uma execução (isso poderia encerrar o DISM no meio do reparo).
+        $runInProgress = Test-WarMutexExists -Name $Script:War.RunMutex
 
         if (-not $Policy.General.Enabled) {
-            if ($maintenance) {
+            if ($maintenance -and $runInProgress) {
+                Write-WarLog 'Política desabilitada, mas há uma manutenção em andamento. A tarefa será removida na próxima sincronização.' -Level Warning
+            }
+            elseif ($maintenance) {
                 $null = Unregister-WarTask -TaskName $Script:War.TaskRun
                 Set-WarState -Name 'TaskHash' -Value $null
                 Write-WarLog 'Política desabilitada/não configurada: tarefa de manutenção removida.' -Level Warning
@@ -1588,10 +1610,13 @@ function Invoke-WarSync {
             # (Gravado ANTES de registrar a tarefa: o Agendador pode iniciar imediatamente uma tarefa recém-registrada
             #  com "executar assim que possível"; a execução verá a ocorrência como já coberta.)
             $last = Get-WarLastOccurrence -Schedule $Policy.Schedule
-            $covered = Get-WarStateDate -Name 'LastCoveredOccurrence'
-            if ($last -and (-not $covered -or $covered -lt $last.ToUniversalTime())) { Set-WarState -Name 'LastCoveredOccurrence' -Value (ConvertTo-WarIso $last) }
+            if ($last) { Update-WarCoveredOccurrence -Occurrence $last }
             Set-WarState -Name 'ScheduleHash' -Value $scheduleHash
             if ($previousScheduleHash) { Write-WarLog "Agendamento alterado. Próxima execução conforme o novo agendamento." }
+        }
+        if ($runInProgress) {
+            Write-WarLog 'Manutenção em andamento.' -Level Verbose
+            return 0
         }
         if (-not $maintenance -or [string](Get-WarState -Name 'TaskHash' -Default '') -ne $hash) {
             if (Register-WarTask -TaskName $Script:War.TaskRun -Xml $xml) {
@@ -1621,10 +1646,11 @@ function Invoke-WarSync {
             Set-WarState -Name 'LastRunResult' -Value $(if ($restarted) { 'Interrupted' } else { 'Failed' })
             Set-WarState -Name 'LastRunSummary' -Value "Manutenção $why."
             Set-WarState -Name 'LastRunEndUtc' -Value (ConvertTo-WarIso (Get-Date))
-            $occ = Get-WarStateDate -Name 'RunOccurrence'
-            if ($occ) { Set-WarState -Name 'LastCoveredOccurrence' -Value (ConvertTo-WarIso $occ) }
+            Update-WarCoveredOccurrence -Occurrence (Get-WarStateDate -Name 'RunOccurrence')
+            Set-WarState -Name 'RunOccurrence' -Value $null
             Set-WarState -Name 'ResumeAttempts' -Value 0
             Set-WarState -Name 'RunState' -Value 'Idle'
+            return 0
         }
         if ([string](Get-WarState -Name 'RunState' -Default 'Idle') -eq 'Interrupted') {
             # A tarefa foi disparada para retomar, mas ainda não iniciou (ex.: condições de energia). Tenta novamente.
@@ -1716,11 +1742,74 @@ function Uninstall-WarEngine {
     foreach ($key in @(Get-ChildItem -LiteralPath $Script:War.VolumeCaches -ErrorAction SilentlyContinue)) {
         if ($null -ne $key.GetValue($flag, $null)) { Remove-ItemProperty -LiteralPath $key.PSPath -Name $flag -ErrorAction SilentlyContinue }
     }
+    Write-WarEvent -EventId 1021 -Message "WinAutoRepair $Script:WarVersion removido."
     Remove-Item -LiteralPath $Script:War.StateKey -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $Script:War.InstallDir -Recurse -Force -ErrorAction SilentlyContinue
-    try { if ([Diagnostics.EventLog]::SourceExists($Script:War.EventSource)) { Remove-EventLog -Source $Script:War.EventSource -ErrorAction SilentlyContinue } } catch { }
     Write-WarLog 'WinAutoRepair removido. Os logs foram mantidos e as políticas (HKLM\SOFTWARE\Policies\WinAutoRepair) continuam sob controle do Intune/GPO.'
     return 0
+}
+
+function Export-WarStatusJson {
+    <# Grava um resumo JSON estruturado na pasta de logs (coletado pelo diagnóstico do Intune). #>
+    param(
+        [hashtable]$Policy,
+        $Steps = @(),
+        [datetime]$RunStart,
+        [timespan]$Duration = [timespan]::Zero,
+        [string]$Overall = '',
+        [string]$Reason = '',
+        [string]$Scope = '',
+        [string]$Summary = '',
+        [int64]$FreedBytes = 0,
+        [bool]$RebootRequired = $false
+    )
+    if (-not $Script:LogDir) { return }
+    try {
+        $stepItems = @()
+        foreach ($s in @($Steps)) {
+            $item = [ordered]@{
+                name           = [string]$s.Name
+                status         = [string]$s.Status
+                exitCode       = [int]$s.ExitCode
+                durationSec    = [int][Math]::Round($s.Duration.TotalSeconds)
+                rebootRequired = [bool]$s.RebootRequired
+                detail         = [string]$s.Detail
+            }
+            if ($s.PSObject.Properties['Health']) { $item['health'] = [string]$s.Health }
+            if ($s.PSObject.Properties['Result']) { $item['result'] = [string]$s.Result }
+            if ($s.PSObject.Properties['FreedBytes']) { $item['freedBytes'] = [int64]$s.FreedBytes }
+            $stepItems += [pscustomobject]$item
+        }
+        $payload = [ordered]@{
+            schemaVersion = '1.0'
+            generatedUtc  = ConvertTo-WarIso (Get-Date)
+            computerName  = [string]$env:COMPUTERNAME
+            osVersion     = [string][Environment]::OSVersion.VersionString
+            engineVersion = $Script:WarVersion
+            lastRun       = [ordered]@{
+                startedUtc     = ConvertTo-WarIso $RunStart
+                endedUtc       = ConvertTo-WarIso (Get-Date)
+                durationSec    = [int][Math]::Round($Duration.TotalSeconds)
+                reason         = $Reason
+                scope          = $Scope
+                result         = $Overall
+                summary        = $Summary
+                freedBytes     = $FreedBytes
+                freedFormatted = Format-WarBytes $FreedBytes
+                rebootRequired = $RebootRequired
+                steps          = $stepItems
+            }
+            status        = Get-WarStatus -Policy $Policy
+        }
+        $json = $payload | ConvertTo-Json -Depth 6
+        $target = Join-Path $Script:LogDir $Script:War.StatusJsonName
+        $tmp = "$target.tmp"
+        [IO.File]::WriteAllText($tmp, $json, (New-Object System.Text.UTF8Encoding($false)))
+        Move-Item -LiteralPath $tmp -Destination $target -Force -ErrorAction Stop
+    }
+    catch {
+        Write-WarLog "Não foi possível gravar $($Script:War.StatusJsonName): $($_.Exception.Message)" -Level Verbose
+    }
 }
 
 function Get-WarStatus {
@@ -1764,6 +1853,7 @@ function Invoke-WarMain {
         if (Test-Path -LiteralPath $ps64) {
             $relaunch = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $PSCommandPath), '-Mode', $Mode, '-Trigger', $Trigger)
             if ($Force) { $relaunch += '-Force' }
+            if ($Json) { $relaunch += '-Json' }
             $p = Start-Process -FilePath $ps64 -ArgumentList $relaunch -Wait -PassThru -WindowStyle Hidden
             return $p.ExitCode
         }
@@ -1789,7 +1879,12 @@ function Invoke-WarMain {
         'Uninstall' { return (Uninstall-WarEngine) }
         'Sync' { return (Invoke-WarSync -Policy $policy) }
         'Run' { return (Invoke-WarRun -Policy $policy) }
-        'Status' { Write-Host (Get-WarStatus -Policy $policy | Format-List | Out-String -Width 220); return 0 }
+        'Status' {
+            $st = Get-WarStatus -Policy $policy
+            if ($Json) { Write-Output ($st | ConvertTo-Json -Depth 4) }
+            else { Write-Host ($st | Format-List | Out-String -Width 220) }
+            return 0
+        }
     }
     return 0
 }

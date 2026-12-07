@@ -197,14 +197,15 @@ Registry: HKLM\Software\Policies\WinAutoRepair\ExtendedCleanup.</string>
 
 By default logs are written to C:\ProgramData\Microsoft\IntuneManagementExtension\Logs, in CMTrace format, and are automatically collected by the Intune "Collect diagnostics" action:
 - WinAutoRepair.log: main log (schedule, sync, results).
-- WinAutoRepair-DISM.log: detailed DISM log (warnings and errors).
+- WinAutoRepair-DISM.log: detailed DISM log (info, warnings and errors).
 - WinAutoRepair-SFC.log: CBS.log [SR] lines of the last SFC run.
+- WinAutoRepair-Status.json: structured JSON summary of the last run and current state.
 
 Level: Normal logs start, end, results and changes; Verbose includes the full tool output and every hourly sync.
 
 Maximum size (MB) and history files: when the size is reached the log is archived (WinAutoRepair-yyyyMMdd-HHmmss.log) and the oldest files are deleted.
 
-Event log: writes an event to the "Application" log (source WinAutoRepair) at the end of each run: ID 1000 success, 1001 warning, 1002 failure, 1003 deferred/skipped. Useful for Log Analytics/Sentinel.
+Event log: writes events to the "Application" log (source WinAutoRepair): ID 1000 success, 1001 warning, 1002 failure, 1003 deferred/skipped, 1010 started, 1020 installed, 1021 removed. Useful for Log Analytics/Sentinel.
 
 Log folder: leave blank to use the Intune logs folder (recommended).
 
