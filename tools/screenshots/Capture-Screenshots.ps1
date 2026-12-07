@@ -434,13 +434,13 @@ function Get-PolicyEntries {
     & $add 'SFC' 'TimeoutMinutes' 90
     # 06 - Limpeza de Disco (itens padrao da ADML v2.0)
     & $add 'Cleanmgr' 'Enabled' 1
-    $fastConsoleHandlers = @('TemporaryFiles', 'TemporarySetupFiles', 'InternetCacheFiles', 'ThumbnailCache', 'DirectXShaderCache', 'OldChkDskFiles', 'MemoryDumps')
     foreach ($cb in $AdmlXml.policyDefinitionResources.resources.presentationTable.presentation | Where-Object { $_.id -eq 'WAR_Cleanmgr' } | ForEach-Object { $_.checkBox }) {
         $checked = [int]($cb.defaultChecked -eq 'true')
-        if ($Part -eq 'Console') { $checked = [int]($cb.refId -in $fastConsoleHandlers) }
+        if ($Part -eq 'Console' -and $cb.refId -in @('UpdateCleanup', 'WindowsDefender')) { $checked = 0 }
         & $add 'Cleanmgr' $cb.refId $checked
     }
-    & $add 'Cleanmgr' 'TimeoutMinutes' 60
+    $cleanmgrTimeout = if ($Part -eq 'Console') { 10 } else { 60 }
+    & $add 'Cleanmgr' 'TimeoutMinutes' $cleanmgrTimeout
     & $add 'ProfileCleanup' 'Enabled' 1
     & $add 'ProfileCleanup' 'RecycleBinAllUsers' 1
     & $add 'ProfileCleanup' 'RecycleBinMinAgeDays' 30
@@ -815,7 +815,7 @@ function Copy-Logs {
 # ======================================================================================================
 #  Main
 # ======================================================================================================
-$script:DismMode = if ($Part -eq 'Console') { 1 } else { 3 } # CheckHealth for fast real console run; RestoreHealth in GPO dialog
+$script:DismMode = 3 # RestoreHealth in both GPO dialog and real console run
 Write-Step "Part: $Part | Repo: $RepoRoot | Out: $OutDir"
 Set-ScreenResolution -W $Width -H $Height
 Save-FullScreen 'desktop-initial'

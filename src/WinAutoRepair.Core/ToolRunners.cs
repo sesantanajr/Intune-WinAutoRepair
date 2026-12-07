@@ -701,14 +701,19 @@ namespace WinAutoRepair.Core
 
         public StepExecutionResult RunCleanmgr(EffectivePolicy policy, CancellationToken ct)
         {
+            var sw = Stopwatch.StartNew();
             var step = new StepExecutionResult
             {
                 StepId = "Cleanmgr",
                 DisplayName = "Limpeza de Disco (cleanmgr)"
             };
 
+            IReadOnlyList<string> selectedIds = policy.Cleanmgr.GetSelectedCategoryIds();
+            bool cleanThumbnailsNative = selectedIds.Contains("ThumbnailCache", StringComparer.OrdinalIgnoreCase);
+
             string exe = GetSystem32Exe("cleanmgr.exe");
-            if (!File.Exists(exe))
+            bool hasCleanmgrExe = File.Exists(exe);
+            if (!hasCleanmgrExe && !cleanThumbnailsNative)
             {
                 step.Status = "Skipped";
                 step.Detail = "cleanmgr.exe ausente nesta edição do Windows.";
@@ -716,7 +721,14 @@ namespace WinAutoRepair.Core
                 return step;
             }
 
-            List<string> applied = ConfigureVolumeCacheFlags(policy.Cleanmgr.GetSelectedCategoryIds());
+            List<string> applied = hasCleanmgrExe ? ConfigureVolumeCacheFlags(selectedIds) : new List<string>();
+            int volumeCacheHandlerCount = applied.Count;
+            if (cleanThumbnailsNative)
+            {
+                applied.Add("Thumbnail Cache");
+                applied.Sort(StringComparer.OrdinalIgnoreCase);
+            }
+
             if (applied.Count == 0)
             {
                 step.Status = "Skipped";
@@ -726,15 +738,27 @@ namespace WinAutoRepair.Core
             }
 
             _log.Write("Cleanmgr", $"Categorias habilitadas ({applied.Count}): {string.Join("; ", applied)}");
-            long before = _inspector.GetSystemDriveFreeBytes();
-            ProcessRunResult r = ExecuteProcess(exe, $"/sagerun:{WarConstants.SageSetNumber}", policy.Cleanmgr.TimeoutMinutes, policy.Safeguards.ProcessPriority, ct);
-            long after = _inspector.GetSystemDriveFreeBytes();
 
-            step.Duration = r.Duration;
-            step.ExitCode = r.ExitCode;
-            step.FreedBytes = Math.Max(0L, after - before);
+            ProcessRunResult r = new ProcessRunResult { ExitCode = 0 };
+            if (volumeCacheHandlerCount > 0 && hasCleanmgrExe)
+            {
+                long before = _inspector.GetSystemDriveFreeBytes();
+                r = ExecuteProcess(exe, $"/sagerun:{WarConstants.SageSetNumber}", policy.Cleanmgr.TimeoutMinutes, policy.Safeguards.ProcessPriority, ct);
+                long after = _inspector.GetSystemDriveFreeBytes();
+                step.FreedBytes += Math.Max(0L, after - before);
+                step.ExitCode = r.ExitCode;
+            }
 
-            if (r.Cancelled)
+            if (cleanThumbnailsNative && !r.Cancelled && !ct.IsCancellationRequested)
+            {
+                (_, long thumbBytes, _) = CleanAllThumbnailCaches(ct);
+                step.FreedBytes += thumbBytes;
+            }
+
+            sw.Stop();
+            step.Duration = sw.Elapsed;
+
+            if (r.Cancelled || ct.IsCancellationRequested)
             {
                 step.Status = "Interrupted";
                 step.Detail = "Interrompido por desligamento do sistema.";
@@ -758,7 +782,7 @@ namespace WinAutoRepair.Core
             }
 
             WarLogSeverity sev = step.Status == "Failed" ? WarLogSeverity.Error : step.Status == "Warning" ? WarLogSeverity.Warning : WarLogSeverity.Info;
-            _log.Write("Cleanmgr", $"Limpeza de Disco: {step.Status} - {step.Detail} (duração {FormatUtils.FormatDuration(r.Duration)})", sev);
+            _log.Write("Cleanmgr", $"Limpeza de Disco: {step.Status} - {step.Detail} (duração {FormatUtils.FormatDuration(step.Duration)})", sev);
             return step;
         }
 
@@ -974,6 +998,11 @@ namespace WinAutoRepair.Core
             var wantedHandlers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (CleanmgrCategoryDef def in WarConstants.CleanmgrCatalog)
             {
+                // ThumbnailCache é limpo nativamente em todos os perfis para evitar o bloqueio COM/UI
+                // do handler legado dataclen.dll ("Cleaning: Thumbnails") em execução não assistida ou SYSTEM.
+                if (string.Equals(def.Id, "ThumbnailCache", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
                 if (selectedCategoryIds.Contains(def.Id, StringComparer.OrdinalIgnoreCase))
                 {
                     foreach (string h in def.RegistryHandlers)
@@ -1176,6 +1205,59 @@ namespace WinAutoRepair.Core
                     }
                 }
             }
+            return (files, bytes, errors);
+        }
+
+        private static (int files, long bytes, int errors) CleanAllThumbnailCaches(CancellationToken ct)
+        {
+            int files = 0, errors = 0;
+            long bytes = 0;
+
+            var dirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string profilePath in EnumerateUserProfileDirectories())
+            {
+                dirs.Add(Path.Combine(profilePath, @"AppData\Local\Microsoft\Windows\Explorer"));
+            }
+
+            string localAppData = Environment.GetEnvironmentVariable("LOCALAPPDATA");
+            if (!string.IsNullOrWhiteSpace(localAppData))
+            {
+                dirs.Add(Path.Combine(localAppData, @"Microsoft\Windows\Explorer"));
+            }
+
+            foreach (string explorerCacheDir in dirs)
+            {
+                if (ct.IsCancellationRequested) break;
+                DirectoryInfo di;
+                try { di = new DirectoryInfo(explorerCacheDir); }
+                catch { continue; }
+
+                if (!di.Exists || (di.Attributes & FileAttributes.ReparsePoint) != 0)
+                    continue;
+
+                FileInfo[] cacheFiles;
+                try { cacheFiles = di.GetFiles("thumbcache_*.db"); }
+                catch { errors++; continue; }
+
+                foreach (FileInfo fi in cacheFiles)
+                {
+                    if (ct.IsCancellationRequested) break;
+                    if ((fi.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                    try
+                    {
+                        long len = fi.Length;
+                        if (fi.IsReadOnly) fi.IsReadOnly = false;
+                        fi.Delete();
+                        files++;
+                        bytes += len;
+                    }
+                    catch
+                    {
+                        errors++;
+                    }
+                }
+            }
+
             return (files, bytes, errors);
         }
 
