@@ -15,3 +15,6 @@ jobs:
       - name: Parse scripts and test policy, scheduling and state
         shell: powershell
         run: .\tests\Test-Engine.ps1
+      - name: Smoke-test SYSTEM installation with no active policy
+        shell: powershell
+        run: .\tests\Test-Installation.ps1
