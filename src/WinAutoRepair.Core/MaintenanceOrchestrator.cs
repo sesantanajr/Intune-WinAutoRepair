@@ -114,6 +114,14 @@ namespace WinAutoRepair.Core
                 _log.Write("Policy", $"Política sincronizada (Agente={(policy.Agent.Enabled ? "Ativo" : "Standby")}, Modo={policy.Agent.OperationMode}, Agendamento={ScheduleCalculator.DescribeSchedule(policy.Schedule)}).");
             }
 
+            // Se outro processo (ex.: 'WinAutoRepair.exe run --force' no console interativo) detém o mutex global agora,
+            // não interfere no estado em andamento.
+            if (_useGlobalMutex && IsGlobalExecutionMutexHeldByAnotherProcess())
+            {
+                _log.Write("Service", "Ciclo de manutenção em andamento em processo ativo (mutex global ocupado).", WarLogSeverity.Verbose);
+                return null;
+            }
+
             // 1) Recuperação de execução interrompida (reinicialização, desligamento ou queda de energia no meio do ciclo)
             string runState = _state.GetString("RunState", "Idle");
             if (string.Equals(runState, "Running", StringComparison.OrdinalIgnoreCase) ||
@@ -778,7 +786,7 @@ namespace WinAutoRepair.Core
                         ["rebootRequired"] = rebootRequired,
                         ["steps"] = stepList
                     },
-                    ["status"] = BuildStatusReport(policy, forceIdleState: true)
+                    ["status"] = BuildStatusReport(policy, forceIdleState: true, overrideLastEndUtc: endUtc)
                 };
 
                 string json = SimpleJson.Serialize(payload, indented: true);
@@ -794,7 +802,7 @@ namespace WinAutoRepair.Core
             }
         }
 
-        public AgentStatusReport BuildStatusReport(EffectivePolicy policy, bool forceIdleState = false)
+        public AgentStatusReport BuildStatusReport(EffectivePolicy policy, bool forceIdleState = false, DateTime? overrideLastEndUtc = null)
         {
             string fmtLocal(DateTime? utc) => utc.HasValue ? utc.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) : "-";
 
@@ -804,6 +812,7 @@ namespace WinAutoRepair.Core
 
             long freed = _state.GetLong("LastRunFreedBytes", 0);
             string svcStatus = QueryWindowsServiceStatus();
+            DateTime? endUtc = overrideLastEndUtc ?? _state.GetUtcDate("LastRunEndUtc");
 
             return new AgentStatusReport
             {
@@ -817,7 +826,7 @@ namespace WinAutoRepair.Core
                 RunState = forceIdleState ? "Idle" : _state.GetString("RunState", "Idle"),
                 CurrentStep = forceIdleState ? "-" : _state.GetString("CurrentStep", "-"),
                 LastRunStart = fmtLocal(_state.GetUtcDate("LastRunStartUtc")),
-                LastRunEnd = fmtLocal(_state.GetUtcDate("LastRunEndUtc")),
+                LastRunEnd = fmtLocal(endUtc),
                 LastRunReason = _state.GetString("LastRunReason", "-"),
                 LastRunResult = _state.GetString("LastRunResult", "NeverRun"),
                 LastRunSummary = _state.GetString("LastRunSummary", "-"),
@@ -833,6 +842,48 @@ namespace WinAutoRepair.Core
                 MainLogFile = _log.MainLogPath,
                 SummaryJsonFile = Path.Combine(_log.LogDirectory, WarConstants.SummaryJsonFileName)
             };
+        }
+
+        private static bool IsGlobalExecutionMutexHeldByAnotherProcess()
+        {
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                return false;
+
+            Mutex existing = null;
+            try
+            {
+                if (!Mutex.TryOpenExisting(WarConstants.ExecutionMutexName, out existing))
+                    return false;
+
+                bool acquired = false;
+                try
+                {
+                    acquired = existing.WaitOne(0);
+                }
+                catch (AbandonedMutexException)
+                {
+                    acquired = true;
+                }
+
+                if (acquired)
+                {
+                    try { existing.ReleaseMutex(); } catch { }
+                    return false;
+                }
+                return true;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                existing?.Dispose();
+            }
         }
 
         public static string QueryWindowsServiceStatus()

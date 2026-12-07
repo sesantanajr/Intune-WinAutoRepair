@@ -303,26 +303,39 @@ Todos os logs são gravados por padrão em **`C:\ProgramData\Microsoft\IntuneMan
   <img src="docs/images/screens/gpedit-schedule.png" alt="Política de calendário de manutenção" width="100%">
 </p>
 
-### 3. Seleção Granular da Limpeza de Disco Silenciosa (`cleanmgr`)
+### 3. Resiliência Pós-Reinício e *Checkpoint Journal*
+
+Configuração dedicada para execução de recuperação caso a máquina esteja desligada no horário programado e retomada automática da etapa exata interrompida após reinicialização ou queda de energia:
+
+<p align="center">
+  <img src="docs/images/screens/gpedit-resilience.png" alt="Política de recuperação de máquina desligada e retomada pós-reinício com Checkpoint Journal" width="100%">
+</p>
+
+### 4. Seleção Granular da Limpeza de Disco Silenciosa (`cleanmgr`)
 
 <p align="center">
   <img src="docs/images/screens/gpedit-cleanmgr.png" alt="Política Limpeza de Disco (cleanmgr) - Seleção de 28 categorias" width="100%">
 </p>
 
-### 4. Serviço Nativo e Chaves Aplicadas no Registro (`services.msc` / `regedit.exe`)
+### 5. Serviço Nativo Instalado pelo MSI (`services.msc`) e Políticas no Registro (`regedit.exe`)
 
-<!-- SERVICE_AND_RESILIENCE_SCREENS -->
+Serviço **`WinAutoRepair Maintenance Agent`** instalado pelo `WinAutoRepair.msi` em execução como `LocalSystem` e árvore de políticas v2.0 aplicada no Registro:
+
+<p align="center">
+  <img src="docs/images/screens/services-msi.png" alt="Serviço WinAutoRepair Maintenance Agent instalado via WinAutoRepair.msi em services.msc" width="100%">
+</p>
+
 <p align="center">
   <img src="docs/images/screens/regedit.png" alt="Chaves de política em HKLM\SOFTWARE\Policies\WinAutoRepair" width="100%">
 </p>
 
-### 5. Log Estruturado na Pasta do Intune Management Extension (`CMTrace`)
+### 6. Log Estruturado na Pasta do Intune Management Extension (`CMTrace`)
 
 <p align="center">
   <img src="docs/images/screens/cmtrace.png" alt="WinAutoRepair.log aberto no CMTrace" width="100%">
 </p>
 
-### 6. Execução e Consulta de Status via CLI (`PowerShell`)
+### 7. Execução e Consulta de Status via CLI (`WinAutoRepair.exe`)
 
 <p align="center">
   <img src="docs/images/screens/console-run.png" alt="Execução real de manutenção no Windows PowerShell" width="100%">

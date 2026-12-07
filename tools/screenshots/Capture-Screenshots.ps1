@@ -434,9 +434,10 @@ function Get-PolicyEntries {
     & $add 'SFC' 'TimeoutMinutes' 90
     # 06 - Limpeza de Disco (itens padrao da ADML v2.0)
     & $add 'Cleanmgr' 'Enabled' 1
+    $fastConsoleHandlers = @('TemporaryFiles', 'TemporarySetupFiles', 'InternetCacheFiles', 'ThumbnailCache', 'DirectXShaderCache', 'OldChkDskFiles', 'MemoryDumps')
     foreach ($cb in $AdmlXml.policyDefinitionResources.resources.presentationTable.presentation | Where-Object { $_.id -eq 'WAR_Cleanmgr' } | ForEach-Object { $_.checkBox }) {
         $checked = [int]($cb.defaultChecked -eq 'true')
-        if ($Part -eq 'Console' -and $cb.refId -in @('UpdateCleanup', 'WindowsDefender')) { $checked = 0 }
+        if ($Part -eq 'Console') { $checked = [int]($cb.refId -in $fastConsoleHandlers) }
         & $add 'Cleanmgr' $cb.refId $checked
     }
     & $add 'Cleanmgr' 'TimeoutMinutes' 60

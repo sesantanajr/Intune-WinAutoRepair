@@ -1,16 +1,22 @@
 name: Screenshots
 
-# Produces the REAL screenshots used in the README (gpedit.msc with the ADMX, Task Scheduler, Registry Editor and the
+# Produces the REAL screenshots used in the README (gpedit.msc with the ADMX, Windows Services, Registry Editor and the
 # PowerShell console of a real maintenance run) plus the real CMTrace log, on a disposable GitHub-hosted runner.
 on:
   workflow_dispatch:
+    inputs:
+      part:
+        description: 'Part to capture (All, Ui, or Console)'
+        required: false
+        default: 'All'
 
 permissions:
   contents: read
 
 jobs:
   ui:
-    name: GPO editor, Task Scheduler and Registry Editor
+    name: GPO editor, Windows Services and Registry Editor
+    if: ${{ inputs.part == '' || inputs.part == 'All' || inputs.part == 'Ui' }}
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
@@ -33,8 +39,9 @@ jobs:
 
   console:
     name: Real maintenance run (console + logs)
+    if: ${{ inputs.part == '' || inputs.part == 'All' || inputs.part == 'Console' }}
     runs-on: windows-latest
-    timeout-minutes: 150
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
