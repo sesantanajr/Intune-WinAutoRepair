@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<policyDefinitions revision="1.0" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <policyNamespaces><target prefix="war" namespace="Jornada365.Policies.WinAutoRepair"/></policyNamespaces>
+  <resources minRequiredRevision="1.0"/>
+  <supportedOn><definitions><definition name="SupportedWindows" displayName="$(string.SupportedWindows)"/></definitions></supportedOn>
+  <categories><category name="WinAutoRepair" displayName="$(string.WinAutoRepair)"/></categories>
+  <policies>
+    <policy name="Enabled" class="Machine" displayName="$(string.Enabled)" explainText="$(string.EnabledHelp)" key="Software\Policies\Jornada365\WinAutoRepair" valueName="Enabled">
+      <parentCategory ref="WinAutoRepair"/><supportedOn ref="SupportedWindows"/>
+      <enabledValue><decimal value="1"/></enabledValue><disabledValue><decimal value="0"/></disabledValue>
+    </policy>
+    <policy name="RunDISM" class="Machine" displayName="$(string.RunDISM)" explainText="$(string.RunDISMHelp)" key="Software\Policies\Jornada365\WinAutoRepair" valueName="RunDISM">
+      <parentCategory ref="WinAutoRepair"/><supportedOn ref="SupportedWindows"/>
+      <enabledValue><decimal value="1"/></enabledValue><disabledValue><decimal value="0"/></disabledValue>
+    </policy>
+    <policy name="RunSFC" class="Machine" displayName="$(string.RunSFC)" explainText="$(string.RunSFCHelp)" key="Software\Policies\Jornada365\WinAutoRepair" valueName="RunSFC">
+      <parentCategory ref="WinAutoRepair"/><supportedOn ref="SupportedWindows"/>
+      <enabledValue><decimal value="1"/></enabledValue><disabledValue><decimal value="0"/></disabledValue>
+    </policy>
+    <policy name="RunCleanup" class="Machine" displayName="$(string.RunCleanup)" explainText="$(string.RunCleanupHelp)" key="Software\Policies\Jornada365\WinAutoRepair" valueName="RunCleanup">
+      <parentCategory ref="WinAutoRepair"/><supportedOn ref="SupportedWindows"/>
+      <enabledValue><decimal value="1"/></enabledValue><disabledValue><decimal value="0"/></disabledValue>
+    </policy>
+    <policy name="CleanTemporary" class="Machine" displayName="$(string.CleanTemporary)" explainText="$(string.CleanTemporaryHelp)" key="Software\Policies\Jornada365\WinAutoRepair" valueName="CleanTemporary">
+      <parentCategory ref="WinAutoRepair"/><supportedOn ref="SupportedWindows"/>
+      <enabledValue><decimal value="1"/></enabledValue><disabledValue><decimal value="0"/></disabledValue>
+    </policy>
+    <policy name="CleanThumbnails" class="Machine" displayName="$(string.CleanThumbnails)" explainText="$(string.CleanThumbnailsHelp)" key="Software\Policies\Jornada365\WinAutoRepair" valueName="CleanThumbnails">
+      <parentCategory ref="WinAutoRepair"/><supportedOn ref="SupportedWindows"/>
+      <enabledValue><decimal value="1"/></enabledValue><disabledValue><decimal value="0"/></disabledValue>
+    </policy>
+    <policy name="CleanDelivery" class="Machine" displayName="$(string.CleanDelivery)" explainText="$(string.CleanDeliveryHelp)" key="Software\Policies\Jornada365\WinAutoRepair" valueName="CleanDelivery">
+      <parentCategory ref="WinAutoRepair"/><supportedOn ref="SupportedWindows"/>
+      <enabledValue><decimal value="1"/></enabledValue><disabledValue><decimal value="0"/></disabledValue>
+    </policy>
+    <policy name="CleanShaders" class="Machine" displayName="$(string.CleanShaders)" explainText="$(string.CleanShadersHelp)" key="Software\Policies\Jornada365\WinAutoRepair" valueName="CleanShaders">
+      <parentCategory ref="WinAutoRepair"/><supportedOn ref="SupportedWindows"/>
+      <enabledValue><decimal value="1"/></enabledValue><disabledValue><decimal value="0"/></disabledValue>
+    </policy>
+    <policy name="CleanReports" class="Machine" displayName="$(string.CleanReports)" explainText="$(string.CleanReportsHelp)" key="Software\Policies\Jornada365\WinAutoRepair" valueName="CleanReports">
+      <parentCategory ref="WinAutoRepair"/><supportedOn ref="SupportedWindows"/>
+      <enabledValue><decimal value="1"/></enabledValue><disabledValue><decimal value="0"/></disabledValue>
+    </policy>
+    <policy name="CleanDumps" class="Machine" displayName="$(string.CleanDumps)" explainText="$(string.CleanDumpsHelp)" key="Software\Policies\Jornada365\WinAutoRepair" valueName="CleanDumps">
+      <parentCategory ref="WinAutoRepair"/><supportedOn ref="SupportedWindows"/>
+      <enabledValue><decimal value="1"/></enabledValue><disabledValue><decimal value="0"/></disabledValue>
+    </policy>
+    <policy name="CleanMiniDumps" class="Machine" displayName="$(string.CleanMiniDumps)" explainText="$(string.CleanMiniDumpsHelp)" key="Software\Policies\Jornada365\WinAutoRepair" valueName="CleanMiniDumps">
+      <parentCategory ref="WinAutoRepair"/><supportedOn ref="SupportedWindows"/>
+      <enabledValue><decimal value="1"/></enabledValue><disabledValue><decimal value="0"/></disabledValue>
+    </policy>
+    <policy name="CleanUpdates" class="Machine" displayName="$(string.CleanUpdates)" explainText="$(string.CleanUpdatesHelp)" key="Software\Policies\Jornada365\WinAutoRepair" valueName="CleanUpdates">
+      <parentCategory ref="WinAutoRepair"/><supportedOn ref="SupportedWindows"/>
+      <enabledValue><decimal value="1"/></enabledValue><disabledValue><decimal value="0"/></disabledValue>
+    </policy>
+    <policy name="CleanDownloadedPrograms" class="Machine" displayName="$(string.CleanDownloadedPrograms)" explainText="$(string.CleanDownloadedProgramsHelp)" key="Software\Policies\Jornada365\WinAutoRepair" valueName="CleanDownloadedPrograms">
+      <parentCategory ref="WinAutoRepair"/><supportedOn ref="SupportedWindows"/>
+      <enabledValue><decimal value="1"/></enabledValue><disabledValue><decimal value="0"/></disabledValue>
+    </policy>
+    <policy name="Schedule" class="Machine" displayName="$(string.Schedule)" explainText="$(string.ScheduleHelp)" presentation="$(presentation.Schedule)" key="Software\Policies\Jornada365\WinAutoRepair">
+      <parentCategory ref="WinAutoRepair"/><supportedOn ref="SupportedWindows"/>
+      <elements><text id="Days" valueName="Days" required="true" maxLength="100"/><text id="Time" valueName="Time" required="true" maxLength="5"/></elements>
+    </policy>
+  </policies>
+</policyDefinitions>

@@ -1,0 +1,15 @@
+name: Validate maintenance package
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse scripts and test policy, scheduling and state
+        shell: powershell
+        run: .\tests\Test-Engine.ps1

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<policyDefinitionResources revision="1.0" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <displayName>WinAutoRepair</displayName><description>Jornada 365 Windows maintenance policies</description>
+  <resources>
+    <stringTable>
+      <string id="SupportedWindows">Windows 10 and Windows 11 (64-bit)</string>
+      <string id="WinAutoRepair">Jornada 365 - WinAutoRepair</string>
+      <string id="Enabled">Enable WinAutoRepair</string><string id="EnabledHelp">Master switch. Disabled or Not Configured prevents new maintenance stages.</string>
+      <string id="RunDISM">Run DISM RestoreHealth</string><string id="RunDISMHelp">Repair the online component store before SFC. Uses configured Windows repair sources.</string>
+      <string id="RunSFC">Run SFC scannow</string><string id="RunSFCHelp">Check protected Windows system files. Exit code alone does not prove integrity.</string>
+      <string id="RunCleanup">Run selective Disk Cleanup</string><string id="RunCleanupHelp">Enable cleanmgr in SYSTEM context. Select at least one cleanup category.</string>
+      <string id="CleanTemporary">Cleanup - Temporary files</string><string id="CleanTemporaryHelp">Delete temporary files according to native handler rules.</string>
+      <string id="CleanThumbnails">Cleanup - Thumbnails</string><string id="CleanThumbnailsHelp">Rebuildable thumbnail cache.</string>
+      <string id="CleanDelivery">Cleanup - Delivery Optimization files</string><string id="CleanDeliveryHelp">Removes cached delivery content.</string>
+      <string id="CleanShaders">Cleanup - DirectX shader cache</string><string id="CleanShadersHelp">Rebuildable shader cache.</string>
+      <string id="CleanReports">Cleanup - Windows error reports</string><string id="CleanReportsHelp">May remove diagnostic information.</string>
+      <string id="CleanDumps">Cleanup - System memory dumps</string><string id="CleanDumpsHelp">May remove crash investigation evidence. Opt in only.</string>
+      <string id="CleanMiniDumps">Cleanup - System minidumps</string><string id="CleanMiniDumpsHelp">May remove crash investigation evidence. Opt in only.</string>
+      <string id="CleanUpdates">Cleanup - Windows Update cleanup</string><string id="CleanUpdatesHelp">May reduce update rollback options. Opt in only after pilot validation.</string>
+      <string id="CleanDownloadedPrograms">Cleanup - Downloaded Program Files</string><string id="CleanDownloadedProgramsHelp">Legacy ActiveX/Java cache; not the personal Downloads folder.</string>
+      <string id="Schedule">Weekly maintenance schedule</string>
+      <string id="ScheduleHelp">Specify comma-separated English weekday names and local 24-hour HH:mm time. Example: Sunday,Wednesday and 03:00. The latest missed slot is eligible at the first dispatcher run. Enable the master switch and at least one operation separately.</string>
+    </stringTable>
+    <presentationTable><presentation id="Schedule"><textBox refId="Days"><label>Days (Sunday,Monday,...)</label><defaultValue>Sunday</defaultValue></textBox><textBox refId="Time"><label>Local time (HH:mm)</label><defaultValue>03:00</defaultValue></textBox></presentation></presentationTable>
+  </resources>
+</policyDefinitionResources>
