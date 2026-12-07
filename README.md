@@ -164,7 +164,7 @@ Copie o ADMX para PolicyDefinitions do Central Store e o ADML para en-US. Comput
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-Engine.ps1
 ```
 
-CI em Windows Server 2022 com PowerShell 5.1: parser, agendamento, validação de política, seleção, persistência e referências XML. A validação XML não substitui ingestão real do Intune. Nenhum comando de manutenção é chamado pelos testes.
+CI em Windows Server 2022 com PowerShell 5.1: parser, agendamento, validação de política, seleção, persistência e referências XML, além de smoke test de instalação, detecção e remoção no contexto SYSTEM sem política ativa. A validação XML não substitui ingestão real do Intune. Nenhum comando de manutenção é chamado pelos testes.
 
 Antes de produção, execute [o checklist de laboratório](docs/validation.md). Para rollback, desabilite o master switch, aguarde término da ferramenta em execução, retire a atribuição do perfil, desinstale o Win32. O desinstalador preserva logs/estado e não remove registro gerenciado por MDM/GPO. Reserve o perfil 4871 exclusivamente a este projeto e não o invoque manualmente.
 

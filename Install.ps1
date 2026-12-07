@@ -42,12 +42,12 @@ try {
     <CalendarTrigger><Repetition><Interval>PT5M</Interval><Duration>P1D</Duration><StopAtDurationEnd>false</StopAtDurationEnd></Repetition><StartBoundary>$start</StartBoundary><Enabled>true</Enabled><ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay></CalendarTrigger>
     <BootTrigger><Enabled>true</Enabled><Delay>PT2M</Delay></BootTrigger>
   </Triggers>
-  <Principals><Principal id="System"><UserId>S-1-5-18</UserId><LogonType>ServiceAccount</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
+  <Principals><Principal id="System"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
   <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><StartWhenAvailable>true</StartWhenAvailable><AllowStartOnDemand>true</AllowStartOnDemand><Enabled>true</Enabled><Hidden>false</Hidden><WakeToRun>false</WakeToRun><ExecutionTimeLimit>PT0S</ExecutionTimeLimit></Settings>
   <Actions Context="System"><Exec><Command>$exe</Command><Arguments>$args</Arguments></Exec></Actions>
 </Task>
 "@
-    Register-ScheduledTask -TaskName $task -Xml $xml -Force | Out-Null
+    Register-ScheduledTask -TaskName $task -Xml $xml -User 'SYSTEM' -Force | Out-Null
     [IO.File]::WriteAllText((Join-Path $root 'version.txt'),'1.0.0-preview.1')
     Start-ScheduledTask -TaskName $task
     exit 0

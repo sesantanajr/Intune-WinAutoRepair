@@ -12,7 +12,10 @@ $harnessName='Jornada365-WinAutoRepair-CI-'+[guid]::NewGuid().ToString('N')
 $exe="$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
 $principal=New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
 function Invoke-AsSystem([string]$Script) {
-    $action=New-ScheduledTaskAction -Execute $exe -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File $([char]34)$Script$([char]34)"
+    $output=Join-Path $project ("ci-system-{0}.log" -f [guid]::NewGuid())
+    $command="& '$exe' -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '$Script' *> '$output'; exit " + '$LASTEXITCODE'
+    $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+    $action=New-ScheduledTaskAction -Execute $exe -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encoded"
     Register-ScheduledTask -TaskName $harnessName -Action $action -Principal $principal -Force | Out-Null
     $initial=(Get-ScheduledTaskInfo -TaskName $harnessName).LastRunTime
     Start-ScheduledTask -TaskName $harnessName
@@ -22,7 +25,8 @@ function Invoke-AsSystem([string]$Script) {
         $info=Get-ScheduledTaskInfo -TaskName $harnessName
         $current=Get-ScheduledTask -TaskName $harnessName
         if ($info.LastRunTime -gt $initial -and $current.State -notin @('Running','Queued')) {
-            if ($info.LastTaskResult -ne 0) { throw "$Script returned $($info.LastTaskResult)" }
+            if ($info.LastTaskResult -ne 0) { if (Test-Path $output) { Get-Content $output | Write-Host }; throw "$Script returned $($info.LastTaskResult)" }
+            if (Test-Path $output) { Get-Content $output | Write-Host; Remove-Item -LiteralPath $output -Force }
             return
         }
     } while ((Get-Date) -lt $deadline)
