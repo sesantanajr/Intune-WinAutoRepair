@@ -10,7 +10,9 @@ try {
     $task=Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
     if ($task) {
         Disable-ScheduledTask -TaskName $name | Out-Null
-        if ((Get-ScheduledTask -TaskName $name).State -eq 'Running' -or (Get-Process dism,sfc,cleanmgr -ErrorAction SilentlyContinue)) { exit 1 }
+        $scheduler=New-Object -ComObject 'Schedule.Service'
+        $scheduler.Connect()
+        if ($scheduler.GetFolder('\').GetTask($name).GetInstances(0).Count -gt 0 -or (Get-Process dism,sfc,cleanmgr -ErrorAction SilentlyContinue)) { exit 1 }
         Unregister-ScheduledTask -TaskName $name -Confirm:$false
     }
     $root=Join-Path $env:ProgramFiles 'Jornada365-WinAutoRepair'

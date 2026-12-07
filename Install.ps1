@@ -11,7 +11,9 @@ $old=Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
 try {
     if ($old) {
         Disable-ScheduledTask -TaskName $task | Out-Null
-        if ((Get-ScheduledTask -TaskName $task).State -eq 'Running' -or (Get-Process dism,sfc,cleanmgr -ErrorAction SilentlyContinue)) {
+        $scheduler=New-Object -ComObject 'Schedule.Service'
+        $scheduler.Connect()
+        if ($scheduler.GetFolder('\').GetTask($task).GetInstances(0).Count -gt 0 -or (Get-Process dism,sfc,cleanmgr -ErrorAction SilentlyContinue)) {
             throw 'Maintenance in progress; retry installation later.'
         }
     }

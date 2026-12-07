@@ -16,13 +16,29 @@ function Test-PlainPath([string]$Path) {
     }
     return $true
 }
-if (Test-PlainPath $ime) { $logDir=$ime }
+function Test-TrustedLogDirectory([string]$Path) {
+    if (!(Test-PlainPath $Path)) { return $false }
+    try {
+        $acl=Get-Acl -LiteralPath $Path
+        $trusted=@('S-1-5-18','S-1-5-32-544','S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
+        if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trusted) { return $false }
+        $writeMask=0x000D0156 # create/write/append, delete, delete child, change permissions/owner
+        foreach ($ace in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
+            if ($ace.AccessControlType -eq 'Allow' -and
+                !($ace.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -and
+                ([int64]$ace.FileSystemRights -band $writeMask) -and $ace.IdentityReference.Value -notin $trusted) { return $false }
+        }
+        return $true
+    } catch { return $false }
+}
+if (Test-TrustedLogDirectory $ime) { $logDir=$ime }
 if (!(Test-PlainPath $logDir)) { exit 1 }
 $mainLog=Join-Path $logDir 'WinAutoRepair-engine.log'
 function Write-RepairLog([string]$Message) {
     # Never open a log file reparse point.
     $existing=Get-Item -LiteralPath $mainLog -Force -ErrorAction SilentlyContinue
     if ($existing -and ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Unsafe log path.' }
+    if ($existing -and (Get-Acl -LiteralPath $mainLog).GetOwner([Security.Principal.SecurityIdentifier]).Value -notin @('S-1-5-18','S-1-5-32-544')) { throw 'Unexpected log owner.' }
     if ($existing -and $existing.Length -gt 5MB) {
         $archive=Join-Path $logDir ("WinAutoRepair-engine-{0}.log" -f [guid]::NewGuid())
         [IO.File]::Move($mainLog,$archive)

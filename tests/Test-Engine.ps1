@@ -39,7 +39,7 @@ try {
     Assert-Equal (Read-RunState $tmp).Slot '202612070300'
     $s.Done=$false; Save-RunState $s $tmp
     Assert-Equal (Read-RunState $tmp).Done $false
-} finally { Remove-Item $tmp -Force -ErrorAction SilentlyContinue }
+} finally { Remove-Item -LiteralPath $tmp,"$tmp.bak","$tmp.new" -Force -ErrorAction SilentlyContinue }
 [xml]$admx=Get-Content "$root\admx\WinAutoRepair.admx" -Raw
 [xml]$adml=Get-Content "$root\admx\en-US\WinAutoRepair.adml" -Raw
 $ns=New-Object Xml.XmlNamespaceManager($admx.NameTable)

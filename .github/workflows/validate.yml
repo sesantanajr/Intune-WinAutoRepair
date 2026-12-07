@@ -9,7 +9,9 @@ jobs:
   validate:
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - name: Parse scripts and test policy, scheduling and state
         shell: powershell
         run: .\tests\Test-Engine.ps1

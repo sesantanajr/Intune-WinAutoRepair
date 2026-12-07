@@ -26,7 +26,7 @@ function Save-RunState {
     param($State,[string]$Path)
     $tmp = "$Path.new"
     [IO.File]::WriteAllText($tmp,($State | ConvertTo-Json -Depth 5),[Text.UTF8Encoding]::new($false))
-    if ([IO.File]::Exists($Path)) { [IO.File]::Replace($tmp,$Path,$null) }
+    if ([IO.File]::Exists($Path)) { [IO.File]::Replace($tmp,$Path,"$Path.bak") }
     else { [IO.File]::Move($tmp,$Path) }
 }
 
