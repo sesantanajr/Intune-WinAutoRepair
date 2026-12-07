@@ -232,7 +232,7 @@ function Get-WarPolicy {
     $keyCache = @{}
     foreach ($entry in $Script:PolicySchema) {
         if (-not $policy.ContainsKey($entry.Section)) { $policy[$entry.Section] = @{} }
-        $path = if ($entry.Key) { Join-Path $Script:War.PolicyRoot $entry.Key } else { $Script:War.PolicyRoot }
+        $path = if ($entry.Key) { "$($Script:War.PolicyRoot)\$($entry.Key)" } else { $Script:War.PolicyRoot }
         if (-not $keyCache.ContainsKey($path)) {
             $keyCache[$path] = $null
             try { $keyCache[$path] = Get-Item -LiteralPath $path -ErrorAction Stop } catch { $keyCache[$path] = $null }
@@ -349,7 +349,7 @@ function Test-WarIsSystem {
 #  Log (formato CMTrace) e Log de Eventos
 # =====================================================================================================
 function Initialize-WarLog {
-    param([hashtable]$Policy)
+    param([hashtable]$Policy, [switch]$ReadOnly)
     $Script:LogLevel = $Policy.Logging.Level
     $Script:EventLogEnabled = $Policy.Logging.EventLog
 
@@ -358,16 +358,20 @@ function Initialize-WarLog {
     elseif (Test-Path -LiteralPath $Script:War.ImeRoot) { $dir = $Script:War.ImeLogDir }
     else { $dir = $Script:War.FallbackLogDir }
 
-    try {
-        if (-not (Test-Path -LiteralPath $dir)) { $null = New-Item -Path $dir -ItemType Directory -Force -ErrorAction Stop }
-    }
-    catch {
-        $dir = $Script:War.FallbackLogDir
-        if (-not (Test-Path -LiteralPath $dir)) { $null = New-Item -Path $dir -ItemType Directory -Force -ErrorAction SilentlyContinue }
+    if (-not $ReadOnly) {
+        try {
+            if (-not (Test-Path -LiteralPath $dir)) { $null = New-Item -Path $dir -ItemType Directory -Force -ErrorAction Stop }
+        }
+        catch {
+            $dir = $Script:War.FallbackLogDir
+            if (-not (Test-Path -LiteralPath $dir)) { $null = New-Item -Path $dir -ItemType Directory -Force -ErrorAction SilentlyContinue }
+        }
     }
     $Script:LogDir = $dir
-    $Script:LogFile = Join-Path $dir $Script:War.LogName
-    Invoke-WarLogRotation -MaxSizeMB $Policy.Logging.MaxLogSizeMB -Archives $Policy.Logging.LogArchives
+    $Script:LogFile = "$($dir.TrimEnd('\', '/'))\$($Script:War.LogName)"
+    if (-not $ReadOnly) {
+        Invoke-WarLogRotation -MaxSizeMB $Policy.Logging.MaxLogSizeMB -Archives $Policy.Logging.LogArchives
+    }
 }
 
 function Invoke-WarLogRotation {
@@ -1525,20 +1529,17 @@ function Invoke-WarRun {
         if (-not $rebootRequired -and ($pendingAfter -contains 'CBS') -and -not ($pendingBefore -contains 'CBS') -and -not $repairDeferred) { $rebootRequired = $true }
 
         $duration = (Get-Date) - $runStart
+        $endTime = Get-Date
         Set-WarState -Name 'LastRunStartUtc' -Value (ConvertTo-WarIso $runStart)
-        Set-WarState -Name 'LastRunEndUtc' -Value (ConvertTo-WarIso (Get-Date))
         Set-WarState -Name 'LastRunResult' -Value $overall
         Set-WarState -Name 'LastRunReason' -Value $reason
         Set-WarState -Name 'LastRunSummary' -Value $summary
         Set-WarState -Name 'LastRunFreedBytes' -Value ([string]$freed)
         Set-WarState -Name 'LastRunRebootRequired' -Value ([int]$rebootRequired)
-        if ($overall -ne 'Failed') { Set-WarState -Name 'LastSuccessUtc' -Value (ConvertTo-WarIso (Get-Date)) }
+        if ($overall -ne 'Failed') { Set-WarState -Name 'LastSuccessUtc' -Value (ConvertTo-WarIso $endTime) }
         Update-WarCoveredOccurrence -Occurrence $occurrence
         Set-WarState -Name 'RunOccurrence' -Value $null
         Set-WarState -Name 'ResumeAttempts' -Value 0
-        Set-WarState -Name 'RunState' -Value 'Idle'
-
-        Export-WarStatusJson -Policy $Policy -Steps $steps -RunStart $runStart -Duration $duration -Overall $overall -Reason $reason -Scope $scope -Summary $summary -FreedBytes $freed -RebootRequired $rebootRequired
 
         $level = switch ($overall) { 'Failed' { 'Error' } 'Warning' { 'Warning' } default { 'Info' } }
         Write-WarLog ("Resumo: {0}" -f $summary) -Level $level
@@ -1549,6 +1550,12 @@ function Invoke-WarRun {
         $entryType = switch ($overall) { 'Failed' { 'Error' } 'Warning' { 'Warning' } default { 'Information' } }
         $detail = ($steps | ForEach-Object { "- $($_.Name): $($_.Status). $($_.Detail)" }) -join "`r`n"
         Write-WarEvent -EventId $eventId -EntryType $entryType -Message ("WinAutoRepair: manutenção concluída - {0} (motivo: {1}, duração {2}).`r`n{3}`r`nReinicialização necessária: {4}`r`nLog: {5}" -f $overall, $reason, (Format-WarDuration $duration), $detail, $(if ($rebootRequired) { 'Sim' } else { 'Não' }), $Script:LogFile)
+
+        Export-WarStatusJson -Policy $Policy -Steps $steps -RunStart $runStart -Duration $duration -Overall $overall -Reason $reason -Scope $scope -Summary $summary -FreedBytes $freed -RebootRequired $rebootRequired
+
+        # Atualiza LastRunEndUtc e RunState por último: garante que logs, eventos e JSON já estejam gravados quando observados externamente.
+        Set-WarState -Name 'LastRunEndUtc' -Value (ConvertTo-WarIso $endTime)
+        Set-WarState -Name 'RunState' -Value 'Idle'
 
         if ($rebootRequired) { Invoke-WarRebootAction -Policy $Policy }
         return $(if ($overall -eq 'Failed') { 1 } else { 0 })
@@ -1778,30 +1785,33 @@ function Export-WarStatusJson {
             if ($s.PSObject.Properties['Health']) { $item['health'] = [string]$s.Health }
             if ($s.PSObject.Properties['Result']) { $item['result'] = [string]$s.Result }
             if ($s.PSObject.Properties['FreedBytes']) { $item['freedBytes'] = [int64]$s.FreedBytes }
-            $stepItems += [pscustomobject]$item
+            $stepItems += (New-Object PSObject -Property $item)
         }
-        $payload = [ordered]@{
+        $statusSnapshot = Get-WarStatus -Policy $Policy
+        $statusSnapshot.Estado = 'Idle'
+        $lastRunObj = New-Object PSObject -Property ([ordered]@{
+            startedUtc     = ConvertTo-WarIso $RunStart
+            endedUtc       = ConvertTo-WarIso (Get-Date)
+            durationSec    = [int][Math]::Round($Duration.TotalSeconds)
+            reason         = $Reason
+            scope          = $Scope
+            result         = $Overall
+            summary        = $Summary
+            freedBytes     = $FreedBytes
+            freedFormatted = Format-WarBytes $FreedBytes
+            rebootRequired = $RebootRequired
+            steps          = $stepItems
+        })
+        $payload = New-Object PSObject -Property ([ordered]@{
             schemaVersion = '1.0'
             generatedUtc  = ConvertTo-WarIso (Get-Date)
             computerName  = [string]$env:COMPUTERNAME
             osVersion     = [string][Environment]::OSVersion.VersionString
             engineVersion = $Script:WarVersion
-            lastRun       = [ordered]@{
-                startedUtc     = ConvertTo-WarIso $RunStart
-                endedUtc       = ConvertTo-WarIso (Get-Date)
-                durationSec    = [int][Math]::Round($Duration.TotalSeconds)
-                reason         = $Reason
-                scope          = $Scope
-                result         = $Overall
-                summary        = $Summary
-                freedBytes     = $FreedBytes
-                freedFormatted = Format-WarBytes $FreedBytes
-                rebootRequired = $RebootRequired
-                steps          = $stepItems
-            }
-            status        = Get-WarStatus -Policy $Policy
-        }
-        $json = $payload | ConvertTo-Json -Depth 6
+            lastRun       = $lastRunObj
+            status        = $statusSnapshot
+        })
+        $json = ConvertTo-Json -InputObject $payload -Depth 6
         $target = Join-Path $Script:LogDir $Script:War.StatusJsonName
         $tmp = "$target.tmp"
         [IO.File]::WriteAllText($tmp, $json, (New-Object System.Text.UTF8Encoding($false)))
@@ -1872,7 +1882,7 @@ function Invoke-WarMain {
     }
 
     $policy = Get-WarPolicy
-    Initialize-WarLog -Policy $policy
+    Initialize-WarLog -Policy $policy -ReadOnly:($effectiveMode -eq 'Status')
 
     switch ($effectiveMode) {
         'Install' { return (Install-WarEngine -Policy $policy) }
@@ -1881,7 +1891,7 @@ function Invoke-WarMain {
         'Run' { return (Invoke-WarRun -Policy $policy) }
         'Status' {
             $st = Get-WarStatus -Policy $policy
-            if ($Json) { Write-Output ($st | ConvertTo-Json -Depth 4) }
+            if ($Json) { [Console]::Out.WriteLine((ConvertTo-Json -InputObject $st -Depth 4)) }
             else { Write-Host ($st | Format-List | Out-String -Width 220) }
             return 0
         }
