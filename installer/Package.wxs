@@ -1,0 +1,168 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Package.wxs - WiX Toolset v5 64-bit Windows Installer (WinAutoRepair.msi)
+  Intune-WinAutoRepair v2.0.0 - https://github.com/sesantanajr/Intune-WinAutoRepair
+
+  Instala o servico nativo WinAutoRepair (NT AUTHORITY\SYSTEM, inicio automatico atrasado e
+  recuperacao automatica no SCM), registra a fonte de eventos no Windows Event Log, inclui os
+  templates ADMX/ADML na pasta da aplicacao (e opcionalmente em C:\Windows\PolicyDefinitions
+  quando INSTALL_LOCAL_ADMX=1) e suporta atualizacao transacional (MajorUpgrade).
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+
+  <Package Name="WinAutoRepair"
+           Manufacturer="Sergio Sant'Ana Junior"
+           Version="2.0.0.0"
+           UpgradeCode="7E6A94D8-4C3B-49A2-9E15-8D2B1F54C201"
+           Language="1033"
+           Codepage="65001"
+           Scope="perMachine"
+           InstallerVersion="500"
+           Compressed="yes">
+
+    <SummaryInformation Description="WinAutoRepair Maintenance Agent (SFC, DISM &amp; Silent Cleanmgr in SYSTEM context)"
+                        Manufacturer="Sergio Sant'Ana Junior"
+                        Keywords="Intune;ADMX;GPO;SFC;DISM;Cleanmgr;WindowsRepair" />
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed on this device."
+                  Schedule="afterInstallInitialize" />
+
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <!-- Propriedades publicas opcionais para implantacao silenciosa msiexec -->
+    <Property Id="INSTALL_LOCAL_ADMX" Value="0" Secure="yes" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/sesantanajr/Intune-WinAutoRepair" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/sesantanajr/Intune-WinAutoRepair" />
+    <Property Id="ARPCOMMENTS" Value="Agente nativo de reparo automatico do Windows (DISM, SFC e Cleanmgr) gerenciado via Intune/GPO ADMX." />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <!-- Estrutura de diretorios 64-bit -->
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="WinAutoRepair">
+        <Directory Id="AppPolicyDefsFolder" Name="PolicyDefinitions">
+          <Directory Id="AppPolicyEnUsFolder" Name="en-US" />
+          <Directory Id="AppPolicyPtBrFolder" Name="pt-BR" />
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="WindowsFolder">
+      <Directory Id="WinPolicyDefsFolder" Name="PolicyDefinitions">
+        <Directory Id="WinPolicyEnUsFolder" Name="en-US" />
+        <Directory Id="WinPolicyPtBrFolder" Name="pt-BR" />
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="CommonAppDataFolder">
+      <Directory Id="MicrosoftDataFolder" Name="Microsoft">
+        <Directory Id="ImeRootFolder" Name="IntuneManagementExtension">
+          <Directory Id="ImeLogsFolder" Name="Logs" />
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+
+    <!-- Componentes principais -->
+    <ComponentGroup Id="ProductComponents">
+
+      <!-- Executavel principal + Servico Windows SYSTEM + recuperacao automatica -->
+      <Component Id="Cmp_ServiceExe" Directory="INSTALLFOLDER" Guid="B8C52E10-7A41-4E53-9A1D-200000000001">
+        <File Id="Fil_WinAutoRepairExe"
+              Source="$(var.AgentBinDir)\WinAutoRepair.exe"
+              KeyPath="yes"
+              Checksum="yes" />
+
+        <ServiceInstall Id="Svc_WinAutoRepair"
+                        Name="WinAutoRepair"
+                        DisplayName="WinAutoRepair Maintenance Agent"
+                        Description="Executa reparo automatico de integridade do Windows (DISM e SFC) e Limpeza de Disco silenciosa (cleanmgr) no contexto SYSTEM conforme politicas ADMX/ADML (Microsoft Intune e GPO)."
+                        Type="ownProcess"
+                        Start="auto"
+                        Account="LocalSystem"
+                        ErrorControl="normal"
+                        Vital="yes">
+          <util:ServiceConfig FirstFailureActionType="restart"
+                              SecondFailureActionType="restart"
+                              ThirdFailureActionType="restart"
+                              RestartServiceDelayInSeconds="60"
+                              ResetPeriodInDays="1" />
+        </ServiceInstall>
+
+        <ServiceControl Id="SvcCtrl_WinAutoRepair"
+                        Name="WinAutoRepair"
+                        Start="install"
+                        Stop="both"
+                        Remove="uninstall"
+                        Wait="yes" />
+      </Component>
+
+      <!-- Biblioteca Core e Config -->
+      <Component Id="Cmp_CoreDll" Directory="INSTALLFOLDER" Guid="B8C52E10-7A41-4E53-9A1D-200000000002">
+        <File Id="Fil_WinAutoRepairCoreDll"
+              Source="$(var.AgentBinDir)\WinAutoRepair.Core.dll"
+              KeyPath="yes"
+              Checksum="yes" />
+        <File Id="Fil_WinAutoRepairConfig"
+              Source="$(var.AgentBinDir)\WinAutoRepair.exe.config" />
+      </Component>
+
+      <!-- Registro: EventLog Source, App Paths e metadados de instalacao MSI -->
+      <Component Id="Cmp_RegistryAndFolders" Directory="ImeLogsFolder" Guid="B8C52E10-7A41-4E53-9A1D-200000000003" NeverOverwrite="no">
+        <CreateFolder />
+        <RegistryKey Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\EventLog\Application\WinAutoRepair">
+          <RegistryValue Name="EventMessageFile" Type="expandable" Value="%SystemRoot%\Microsoft.NET\Framework64\v4.0.30319\EventLogMessages.dll" KeyPath="yes" />
+          <RegistryValue Name="TypesSupported" Type="integer" Value="7" />
+        </RegistryKey>
+        <RegistryKey Root="HKLM" Key="SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\WinAutoRepair.exe">
+          <RegistryValue Type="string" Value="[INSTALLFOLDER]WinAutoRepair.exe" />
+          <RegistryValue Name="Path" Type="string" Value="[INSTALLFOLDER]" />
+        </RegistryKey>
+        <RegistryKey Root="HKLM" Key="SOFTWARE\WinAutoRepair">
+          <RegistryValue Name="InstalledByMsi" Type="integer" Value="1" />
+          <RegistryValue Name="MsiVersion" Type="string" Value="2.0.0.0" />
+          <RegistryValue Name="InstallPath" Type="string" Value="[INSTALLFOLDER]" />
+        </RegistryKey>
+      </Component>
+
+      <!-- Copia de referencia dos templates ADMX/ADML em C:\Program Files\WinAutoRepair\PolicyDefinitions -->
+      <Component Id="Cmp_AppAdmx" Directory="AppPolicyDefsFolder" Guid="B8C52E10-7A41-4E53-9A1D-200000000004">
+        <File Id="Fil_AppAdmx" Source="$(var.AdmxDir)\WinAutoRepair.admx" KeyPath="yes" />
+      </Component>
+      <Component Id="Cmp_AppAdmlEn" Directory="AppPolicyEnUsFolder" Guid="B8C52E10-7A41-4E53-9A1D-200000000005">
+        <File Id="Fil_AppAdmlEn" Source="$(var.AdmxDir)\en-US\WinAutoRepair.adml" KeyPath="yes" />
+      </Component>
+      <Component Id="Cmp_AppAdmlPt" Directory="AppPolicyPtBrFolder" Guid="B8C52E10-7A41-4E53-9A1D-200000000006">
+        <File Id="Fil_AppAdmlPt" Source="$(var.AdmxDir)\pt-BR\WinAutoRepair.adml" KeyPath="yes" />
+      </Component>
+
+      <!-- Instalacao opcional direta em C:\Windows\PolicyDefinitions quando INSTALL_LOCAL_ADMX=1 -->
+      <Component Id="Cmp_WinAdmx" Directory="WinPolicyDefsFolder" Guid="B8C52E10-7A41-4E53-9A1D-200000000007" Condition="INSTALL_LOCAL_ADMX = &quot;1&quot;">
+        <File Id="Fil_WinAdmx" Source="$(var.AdmxDir)\WinAutoRepair.admx" KeyPath="yes" />
+      </Component>
+      <Component Id="Cmp_WinAdmlEn" Directory="WinPolicyEnUsFolder" Guid="B8C52E10-7A41-4E53-9A1D-200000000008" Condition="INSTALL_LOCAL_ADMX = &quot;1&quot;">
+        <File Id="Fil_WinAdmlEn" Source="$(var.AdmxDir)\en-US\WinAutoRepair.adml" KeyPath="yes" />
+      </Component>
+      <Component Id="Cmp_WinAdmlPt" Directory="WinPolicyPtBrFolder" Guid="B8C52E10-7A41-4E53-9A1D-200000000009" Condition="INSTALL_LOCAL_ADMX = &quot;1&quot;">
+        <File Id="Fil_WinAdmlPt" Source="$(var.AdmxDir)\pt-BR\WinAutoRepair.adml" KeyPath="yes" />
+      </Component>
+
+    </ComponentGroup>
+
+    <!-- Limpeza complementar na desinstalacao completa (remove StateFlags4242 e estado, preservando logs IME e historico em upgrades) -->
+    <CustomAction Id="CA_CleanupOnUninstall"
+                  FileRef="Fil_WinAutoRepairExe"
+                  ExeCommand="cleanup-uninstall"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore" />
+
+    <InstallExecuteSequence>
+      <Custom Action="CA_CleanupOnUninstall" After="StopServices" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+
+    <Feature Id="MainFeature" Title="WinAutoRepair Agent and ADMX Templates" Level="1">
+      <ComponentGroupRef Id="ProductComponents" />
+    </Feature>
+
+  </Package>
+</Wix>

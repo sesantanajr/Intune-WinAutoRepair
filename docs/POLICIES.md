@@ -9,47 +9,52 @@ No Intune elas aparecem com os textos em inglês (o Intune aceita somente ADML e
 **Convenção:** *Não configurada* = valor padrão do mecanismo. *Desabilitada* = remove os valores (para DISM, SFC, Limpeza de Disco e Limpeza estendida: desliga a etapa).
 
 
-## 01 - Geral
+## 01 - Agente e Ativação
 
 
-### Habilitar a manutenção automática do WinAutoRepair
+### Habilitar o agente de manutenção automática WinAutoRepair
 
-*Intune (en-US):* **Enable WinAutoRepair automatic maintenance** &nbsp;·&nbsp; *ID:* `WAR_Enable` &nbsp;·&nbsp; *Chave:* `HKLM\Software\Policies\WinAutoRepair`
+*Intune (en-US):* **Enable WinAutoRepair automatic maintenance agent** &nbsp;·&nbsp; *ID:* `WAR_Agent` &nbsp;·&nbsp; *Chave:* `HKLM\Software\Policies\WinAutoRepair`
 
-Liga ou desliga toda a solução.
+Ativa ou desativa os ciclos agendados do serviço WinAutoRepair no dispositivo e define o perfil operacional.
 
 
 | Valor | Tipo | Valores | Padrão | Opção |
 |---|---|---|---|---|
 | `Enabled` | REG_DWORD | 1 = Habilitada, 0 = Desabilitada | — | Estado da política |
+| `OperationMode` | REG_DWORD | 1 = Reparo Completo + Limpeza configurada (padrão)<br>2 = Somente Reparo de Integridade (DISM e SFC)<br>3 = Somente Limpeza de Disco<br>4 = Somente Auditoria / Verificação (ScanHealth + VerifyOnly) | 1 | Modo de operação do agente: |
 
 
-### Executar a manutenção agora (token de execução sob demanda)
+### Execução imediata sob demanda (Token de disparo remoto)
 
-*Intune (en-US):* **Run maintenance now (on-demand run token)** &nbsp;·&nbsp; *ID:* `WAR_RunNow` &nbsp;·&nbsp; *Chave:* `HKLM\Software\Policies\WinAutoRepair`
+*Intune (en-US):* **Immediate on-demand execution (Remote trigger token)** &nbsp;·&nbsp; *ID:* `WAR_OnDemand` &nbsp;·&nbsp; *Chave:* `HKLM\Software\Policies\WinAutoRepair\OnDemand`
 
-Permite disparar uma execução imediata e única em todos os dispositivos que recebem esta política, sem alterar o agendamento.
-
-
-| Valor | Tipo | Valores | Padrão | Opção |
-|---|---|---|---|---|
-| `RunNowToken` | REG_SZ | texto (até 128) | (vazio) | Token (altere o valor para disparar uma nova execução): |
-
-
-## 02 - Agendamento e resiliência
-
-
-### Agendamento da manutenção (dias e horário)
-
-*Intune (en-US):* **Maintenance schedule (days and time)** &nbsp;·&nbsp; *ID:* `WAR_Schedule` &nbsp;·&nbsp; *Chave:* `HKLM\Software\Policies\WinAutoRepair\Schedule`
-
-Define quando a manutenção (DISM, SFC e Limpeza de Disco) será executada.
+Dispara uma execução única e imediata em toda a frota que recebe esta política assim que o Intune ou a GPO sincronizar, sem alterar o calendário regular.
 
 
 | Valor | Tipo | Valores | Padrão | Opção |
 |---|---|---|---|---|
-| `Frequency` | REG_DWORD | 1 = Diária<br>2 = Semanal (dias marcados abaixo)<br>3 = Mensal (dia do mês abaixo) | 2 | Frequência: |
-| `Hour` | REG_DWORD | 0 – 23 | 12 | Hora (0-23): |
+| `Enabled` | REG_DWORD | 1 = Habilitada, 0 = Desabilitada | — | Estado da política |
+| `RunToken` | REG_SZ | texto (até 128) | (vazio) | Token de execução (altere o valor para disparar um novo ciclo): |
+| `Scope` | REG_DWORD | 1 = Ciclo completo conforme as políticas ativas<br>2 = Somente Reparo de Integridade (DISM + SFC)<br>3 = Somente Limpeza de Disco (Cleanmgr + Perfis)<br>4 = Somente Auditoria (DISM ScanHealth + SFC VerifyOnly) | 1 | Escopo da execução sob demanda: |
+| `BypassSafeguards` | REG_DWORD | 1 / 0 | 0 | Ignorar salvaguardas de bateria e janela de manutenção nesta execução |
+
+
+## 02 - Agendamento e Janela de Manutenção
+
+
+### Calendário de manutenção (frequência, dias e horário)
+
+*Intune (en-US):* **Maintenance schedule (frequency, days and time)** &nbsp;·&nbsp; *ID:* `WAR_Schedule` &nbsp;·&nbsp; *Chave:* `HKLM\Software\Policies\WinAutoRepair\Schedule`
+
+Define os dias e o horário local em que o ciclo automático de manutenção será executado.
+
+
+| Valor | Tipo | Valores | Padrão | Opção |
+|---|---|---|---|---|
+| `Configured` | REG_DWORD | 1 = Habilitada, 0 = Desabilitada | — | Estado da política |
+| `Frequency` | REG_DWORD | 1 = Diária<br>2 = Semanal (dias marcados abaixo)<br>3 = Quinzenal (a cada 2 semanas nos dias marcados)<br>4 = Mensal por dia do mês (29-31 = último dia)<br>5 = Mensal por dia da semana (ex.: 3ª Quarta-feira) | 2 | Frequência de execução: |
+| `Hour` | REG_DWORD | 0 – 23 | 2 | Hora local (0-23): |
 | `Minute` | REG_DWORD | 0 – 59 | 0 | Minuto (0-59): |
 | `Sunday` | REG_DWORD | 1 / 0 | 0 | Domingo |
 | `Monday` | REG_DWORD | 1 / 0 | 0 | Segunda-feira |
@@ -58,109 +63,139 @@ Define quando a manutenção (DISM, SFC e Limpeza de Disco) será executada.
 | `Thursday` | REG_DWORD | 1 / 0 | 0 | Quinta-feira |
 | `Friday` | REG_DWORD | 1 / 0 | 0 | Sexta-feira |
 | `Saturday` | REG_DWORD | 1 / 0 | 0 | Sábado |
-| `DayOfMonth` | REG_DWORD | 1 – 31 | 1 | Dia do mês (frequência Mensal; 29-31 = último dia): |
-| `RandomDelayMinutes` | REG_DWORD | 0 – 240 | 30 | Atraso aleatório máximo (minutos, 0 = desativado): |
+| `DayOfMonth` | REG_DWORD | 1 – 31 | 15 | Dia do mês (Mensal por dia fixo; 29-31 = último dia do mês): |
+| `MonthlyWeekOrdinal` | REG_DWORD | 1 = 1ª ocorrência do mês<br>2 = 2ª ocorrência do mês<br>3 = 3ª ocorrência do mês<br>4 = 4ª ocorrência do mês<br>5 = Última ocorrência do mês | 3 | Ocorrência no mês (Mensal por dia da semana): |
+| `RandomJitterMinutes` | REG_DWORD | 0 – 240 | 30 | Dispersão aleatória máxima / Jitter (minutos, 0 = sem atraso): |
 
 
-### Execução perdida, interrompida ou com o dispositivo desligado
+### Restringir horário permitido (Janela de Manutenção)
 
-*Intune (en-US):* **Missed, interrupted or powered-off runs** &nbsp;·&nbsp; *ID:* `WAR_Resilience` &nbsp;·&nbsp; *Chave:* `HKLM\Software\Policies\WinAutoRepair\Resilience`
+*Intune (en-US):* **Restrict allowed hours (Maintenance Window)** &nbsp;·&nbsp; *ID:* `WAR_MaintenanceWindow` &nbsp;·&nbsp; *Chave:* `HKLM\Software\Policies\WinAutoRepair\MaintenanceWindow`
 
-Garante que a manutenção não seja perdida.
-
-
-| Valor | Tipo | Valores | Padrão | Opção |
-|---|---|---|---|---|
-| `RunIfMissed` | REG_DWORD | 1 / 0 | 1 (marcado) | Executar na próxima inicialização/ligação se o horário for perdido (dispositivo desligado, em suspensão ou sem condições) |
-| `ResumeAfterInterruption` | REG_DWORD | 1 / 0 | 1 (marcado) | Executar novamente na próxima inicialização se a execução for interrompida (reinício, desligamento ou queda de energia) |
-| `StartupDelayMinutes` | REG_DWORD | 1 – 120 | 10 | Atraso após a inicialização/retomada (minutos): |
-| `MaxResumeAttempts` | REG_DWORD | 1 – 10 | 3 | Número máximo de tentativas de retomada: |
-| `WakeToRun` | REG_DWORD | 1 / 0 | 0 | Ativar o computador da suspensão para executar no horário agendado |
-
-
-### Condições de execução (energia, espaço e tempo máximo)
-
-*Intune (en-US):* **Run conditions (power, disk space and maximum time)** &nbsp;·&nbsp; *ID:* `WAR_Conditions` &nbsp;·&nbsp; *Chave:* `HKLM\Software\Policies\WinAutoRepair\Conditions`
-
-Define as condições necessárias para iniciar a manutenção. Quando uma condição não é atendida, a execução é adiada (não perdida) e tentada novamente quando a condição for satisfeita.
-
-
-| Valor | Tipo | Valores | Padrão | Opção |
-|---|---|---|---|---|
-| `AllowOnBattery` | REG_DWORD | 1 / 0 | 0 | Permitir execução na bateria |
-| `MinBatteryPercent` | REG_DWORD | 0 – 100 | 40 | Bateria mínima (%) quando permitido na bateria: |
-| `MinFreeSpaceGB` | REG_DWORD | 0 – 200 | 2 | Espaço livre mínimo na unidade do sistema (GB, 0 = não verificar): |
-| `MaxRuntimeHours` | REG_DWORD | 1 – 24 | 4 | Tempo máximo de execução (horas): |
-| `DeferIfRebootPending` | REG_DWORD | 1 / 0 | 1 (marcado) | Adiar DISM/SFC para depois da próxima reinicialização se houver reinicialização pendente |
-
-
-## 03 - Reparo (DISM e SFC)
-
-
-### Sequência de reparo (DISM e SFC)
-
-*Intune (en-US):* **Repair sequence (DISM and SFC)** &nbsp;·&nbsp; *ID:* `WAR_RepairOrder` &nbsp;·&nbsp; *Chave:* `HKLM\Software\Policies\WinAutoRepair\Repair`
-
-Define a ordem de execução do DISM e do SFC (somente das ferramentas habilitadas).
-
-
-| Valor | Tipo | Valores | Padrão | Opção |
-|---|---|---|---|---|
-| `Order` | REG_DWORD | 1 = DISM e depois SFC (recomendado)<br>2 = SFC e depois DISM<br>3 = Inteligente: SFC, e se houver falha, DISM /RestoreHealth + SFC | 1 | Sequência: |
-
-
-### DISM - Verificar e reparar a imagem do Windows
-
-*Intune (en-US):* **DISM - Check and repair the Windows image** &nbsp;·&nbsp; *ID:* `WAR_Dism` &nbsp;·&nbsp; *Chave:* `HKLM\Software\Policies\WinAutoRepair\DISM`
-
-Configura a execução de DISM /Online /Cleanup-Image.
+Quando habilitada, restringe o início da manutenção ao intervalo de horas locais permitido (suporta janelas noturnas que cruzam a meia-noite, como 18h até 07h, ou diurnas, como 11h até 15h).
 
 
 | Valor | Tipo | Valores | Padrão | Opção |
 |---|---|---|---|---|
 | `Enabled` | REG_DWORD | 1 = Habilitada, 0 = Desabilitada | — | Estado da política |
-| `Mode` | REG_DWORD | 1 = CheckHealth (rápido, somente verificar)<br>2 = ScanHealth (verificação completa, sem reparo)<br>3 = RestoreHealth (verificar e reparar)<br>4 = Inteligente (ScanHealth e RestoreHealth somente se necessário) | 3 | Modo do DISM: |
-| `Source` | REG_SZ | texto (até 1024) | (vazio) | Fonte de reparo (/Source) - opcional: |
-| `LimitAccess` | REG_DWORD | 1 / 0 | 0 | Usar somente a fonte informada (/LimitAccess - não consultar Windows Update) |
-| `TimeoutMinutes` | REG_DWORD | 10 – 600 | 120 | Tempo limite (minutos): |
+| `StartHour` | REG_DWORD | 0 – 23 | 18 | Hora inicial permitida (0-23): |
+| `EndHour` | REG_DWORD | 0 – 23 | 7 | Hora final permitida (0-23): |
+| `ApplyToCatchUpOnly` | REG_DWORD | 1 / 0 | 1 (marcado) | Aplicar restrição de janela apenas às execuções de recuperação atrasadas |
 
 
-### DISM - Limpeza do repositório de componentes (WinSxS)
-
-*Intune (en-US):* **DISM - Component store cleanup (WinSxS)** &nbsp;·&nbsp; *ID:* `WAR_DismComponentCleanup` &nbsp;·&nbsp; *Chave:* `HKLM\Software\Policies\WinAutoRepair\ComponentCleanup`
-
-Executa DISM /Online /Cleanup-Image /StartComponentCleanup após o reparo, removendo versões substituídas de componentes e liberando espaço em C:\Windows\WinSxS.
+## 03 - Resiliência (Máquina Desligada e Retomada)
 
 
-| Valor | Tipo | Valores | Padrão | Opção |
-|---|---|---|---|---|
-| `Enabled` | REG_DWORD | 1 = Habilitada, 0 = Desabilitada | — | Estado da política |
-| `ResetBase` | REG_DWORD | 1 / 0 | 0 | Redefinir base (/ResetBase) - atualizações atuais não poderão ser desinstaladas |
-| `TimeoutMinutes` | REG_DWORD | 10 – 600 | 90 | Tempo limite (minutos): |
+### Recuperação de máquina desligada e retomada pós-reinício
 
+*Intune (en-US):* **Powered-off catch-up and post-restart interruption recovery** &nbsp;·&nbsp; *ID:* `WAR_Resilience` &nbsp;·&nbsp; *Chave:* `HKLM\Software\Policies\WinAutoRepair\Resilience`
 
-### SFC - Verificador de Arquivos do Sistema
-
-*Intune (en-US):* **SFC - System File Checker** &nbsp;·&nbsp; *ID:* `WAR_Sfc` &nbsp;·&nbsp; *Chave:* `HKLM\Software\Policies\WinAutoRepair\SFC`
-
-Configura a execução do System File Checker (sfc.exe).
+Garante que nenhum ciclo de manutenção seja perdido quando o computador estiver desligado, suspenso ou for reiniciado durante a operação.
 
 
 | Valor | Tipo | Valores | Padrão | Opção |
 |---|---|---|---|---|
 | `Enabled` | REG_DWORD | 1 = Habilitada, 0 = Desabilitada | — | Estado da política |
-| `Mode` | REG_DWORD | 1 = /scannow (verificar e reparar)<br>2 = /verifyonly (somente verificar) | 1 | Modo do SFC: |
-| `TimeoutMinutes` | REG_DWORD | 10 – 300 | 90 | Tempo limite (minutos): |
+| `CatchUpIfOff` | REG_DWORD | 1 / 0 | 1 (marcado) | Executar no próximo boot/despertar se a máquina estava desligada ou suspensa no horário |
+| `CatchUpMaxAgeDays` | REG_DWORD | 0 – 90 | 30 | Idade máxima do agendamento perdido em dias (0 = sem limite): |
+| `ResumeOnInterruption` | REG_DWORD | 1 / 0 | 1 (marcado) | Retomar automaticamente no próximo boot se interrompido por reinício, desligamento ou queda de energia |
+| `UseStepCheckpoints` | REG_DWORD | 1 / 0 | 1 (marcado) | Retomar da etapa pendente usando Checkpoint Journal (não repetir etapas já concluídas no ciclo) |
+| `BootDelayMinutes` | REG_DWORD | 1 – 120 | 5 | Tempo de espera após ligar/reiniciar antes de iniciar (minutos): |
+| `MaxResumeAttempts` | REG_DWORD | 1 – 10 | 3 | Limite máximo de tentativas consecutivas de retomada: |
 
 
-## 04 - Limpeza de Disco
+## 04 - Condições de Energia, Rede e Sistema
 
 
-### Limpeza de Disco (cleanmgr) - Selecionar arquivos a excluir
+### Salvaguardas de energia, rede tarifada, disco e prioridade
 
-*Intune (en-US):* **Disk Cleanup (cleanmgr) - Select files to delete** &nbsp;·&nbsp; *ID:* `WAR_Cleanmgr` &nbsp;·&nbsp; *Chave:* `HKLM\Software\Policies\WinAutoRepair\Cleanmgr`
+*Intune (en-US):* **Power, metered network, disk space and CPU priority safeguards** &nbsp;·&nbsp; *ID:* `WAR_Safeguards` &nbsp;·&nbsp; *Chave:* `HKLM\Software\Policies\WinAutoRepair\Safeguards`
 
-Executa a Limpeza de Disco do Windows de forma silenciosa (cleanmgr.exe /sagerun) como SYSTEM, com os mesmos itens exibidos na janela "Limpeza de Disco" > "Limpar arquivos do sistema". Marque os itens que devem ser limpos, exatamente como faria na janela.
+Controla as pré-condições verificadas antes de iniciar o reparo para proteger notebooks, redes móveis e a experiência do usuário.
+
+
+| Valor | Tipo | Valores | Padrão | Opção |
+|---|---|---|---|---|
+| `Configured` | REG_DWORD | 1 = Habilitada, 0 = Desabilitada | — | Estado da política |
+| `RequireAcPower` | REG_DWORD | 1 / 0 | 1 (marcado) | Exigir conexão à energia AC (tomada) em dispositivos com bateria |
+| `MinBatteryPercent` | REG_DWORD | 10 – 100 | 40 | Carga mínima de bateria (%) quando permitido rodar na bateria: |
+| `SkipDismOnMeteredNetwork` | REG_DWORD | 1 / 0 | 1 (marcado) | Adiar download online do DISM em conexões de rede tarifadas (4G/5G/Hotspot) |
+| `MinFreeSpaceGB` | REG_DWORD | 0 – 200 | 2 | Espaço livre mínimo na unidade do sistema para DISM/SFC (GB, 0 = não verificar): |
+| `DeferRepairIfRebootPending` | REG_DWORD | 1 / 0 | 1 (marcado) | Adiar DISM/SFC para logo após o próximo boot se houver reinicialização pendente |
+| `ProcessPriority` | REG_DWORD | 1 = Abaixo do Normal (recomendado - zero impacto ao usuário)<br>2 = Ociosa / Baixa (mínimo uso de CPU)<br>3 = Normal | 1 | Prioridade de CPU dos processos de manutenção: |
+| `MaxCycleMinutes` | REG_DWORD | 30 – 720 | 240 | Tempo limite global de segurança do ciclo (minutos): |
+
+
+## 05 - Reparo de Integridade (DISM e SFC)
+
+
+### Estratégia e ordem de execução (Limpeza, DISM e SFC)
+
+*Intune (en-US):* **Execution strategy and order (Cleanup, DISM and SFC)** &nbsp;·&nbsp; *ID:* `WAR_RepairStrategy` &nbsp;·&nbsp; *Chave:* `HKLM\Software\Policies\WinAutoRepair\Repair`
+
+Define a sequência coordenada das ferramentas habilitadas no ciclo.
+
+
+| Valor | Tipo | Valores | Padrão | Opção |
+|---|---|---|---|---|
+| `Configured` | REG_DWORD | 1 = Habilitada, 0 = Desabilitada | — | Estado da política |
+| `ExecutionOrder` | REG_DWORD | 1 = Limpeza -> DISM -> SFC (recomendado)<br>2 = DISM -> SFC -> Limpeza<br>3 = Inteligente Adaptativo (SFC rápido; DISM + 2º SFC só se necessário)<br>4 = SFC -> DISM -> Limpeza | 1 | Ordem de execução do ciclo: |
+
+
+### DISM - Verificação e reparo da imagem do Windows
+
+*Intune (en-US):* **DISM - Windows component store check and repair** &nbsp;·&nbsp; *ID:* `WAR_Dism` &nbsp;·&nbsp; *Chave:* `HKLM\Software\Policies\WinAutoRepair\DISM`
+
+Configura a execução silenciosa de dism.exe /Online /Cleanup-Image.
+
+
+| Valor | Tipo | Valores | Padrão | Opção |
+|---|---|---|---|---|
+| `Enabled` | REG_DWORD | 1 = Habilitada, 0 = Desabilitada | — | Estado da política |
+| `Mode` | REG_DWORD | 1 = CheckHealth (verificação rápida)<br>2 = ScanHealth (varredura completa sem reparo)<br>3 = RestoreHealth (varredura e reparo automático)<br>4 = Inteligente (ScanHealth e RestoreHealth sob demanda) | 3 | Modo de operação do DISM: |
+| `RepairSource` | REG_SZ | texto (até 1024) | (vazio) | Fonte de reparo (/Source) opcional (separe múltiplos caminhos com ;): |
+| `LimitAccess` | REG_DWORD | 1 / 0 | 0 | Bloquear acesso ao Windows Update (/LimitAccess - usar somente a fonte local acima) |
+| `TimeoutMinutes` | REG_DWORD | 10 – 360 | 120 | Tempo limite do DISM (minutos): |
+
+
+### DISM - Limpeza periódica de componentes substituídos (WinSxS)
+
+*Intune (en-US):* **DISM - Periodic superseded component cleanup (WinSxS)** &nbsp;·&nbsp; *ID:* `WAR_WinSxSCleanup` &nbsp;·&nbsp; *Chave:* `HKLM\Software\Policies\WinAutoRepair\WinSxSCleanup`
+
+Executa dism.exe /Online /Cleanup-Image /StartComponentCleanup para compactar e remover versões antigas substituídas de componentes na pasta C:\Windows\WinSxS.
+
+
+| Valor | Tipo | Valores | Padrão | Opção |
+|---|---|---|---|---|
+| `Enabled` | REG_DWORD | 1 = Habilitada, 0 = Desabilitada | — | Estado da política |
+| `ResetBase` | REG_DWORD | 1 / 0 | 0 | Redefinir base (/ResetBase) - impede desinstalar atualizações anteriores |
+| `MinIntervalDays` | REG_DWORD | 0 – 180 | 30 | Intervalo mínimo entre limpezas do WinSxS (dias, 0 = todo ciclo): |
+| `TimeoutMinutes` | REG_DWORD | 10 – 360 | 90 | Tempo limite da limpeza WinSxS (minutos): |
+
+
+### SFC - Verificador de Arquivos Protegidos do Sistema
+
+*Intune (en-US):* **SFC - Protected System File Checker** &nbsp;·&nbsp; *ID:* `WAR_Sfc` &nbsp;·&nbsp; *Chave:* `HKLM\Software\Policies\WinAutoRepair\SFC`
+
+Configura a execução silenciosa do System File Checker (sfc.exe).
+
+
+| Valor | Tipo | Valores | Padrão | Opção |
+|---|---|---|---|---|
+| `Enabled` | REG_DWORD | 1 = Habilitada, 0 = Desabilitada | — | Estado da política |
+| `Mode` | REG_DWORD | 1 = /scannow (verificar integridade e reparar arquivos)<br>2 = /verifyonly (somente verificar, sem alterar arquivos) | 1 | Modo de operação do SFC: |
+| `RetryAfterDism` | REG_DWORD | 1 / 0 | 1 (marcado) | Escalonar para DISM /RestoreHealth e repetir o SFC se houver corrupção não reparada |
+| `TimeoutMinutes` | REG_DWORD | 10 – 240 | 90 | Tempo limite do SFC (minutos): |
+
+
+## 06 - Limpeza de Disco Silenciosa (Cleanmgr)
+
+
+### Limpeza de Disco (cleanmgr) - Seleção de arquivos do sistema
+
+*Intune (en-US):* **Disk Cleanup (cleanmgr) - System files selection** &nbsp;·&nbsp; *ID:* `WAR_Cleanmgr` &nbsp;·&nbsp; *Chave:* `HKLM\Software\Policies\WinAutoRepair\Cleanmgr`
+
+Executa o utilitário nativo Limpeza de Disco do Windows (cleanmgr.exe /sagerun:4242) de forma 100% silenciosa na Sessão 0 (SYSTEM), permitindo marcar exatamente as mesmas categorias exibidas em "Limpeza de Disco -> Limpar arquivos do sistema".
 
 
 | Valor | Tipo | Valores | Padrão | Opção |
@@ -175,7 +210,7 @@ Executa a Limpeza de Disco do Windows de forma silenciosa (cleanmgr.exe /sagerun
 | `ThumbnailCache` | REG_DWORD | 1 / 0 | 1 (marcado) | Miniaturas |
 | `DirectXShaderCache` | REG_DWORD | 1 / 0 | 1 (marcado) | Cache de Sombreador DirectX |
 | `WindowsDefender` | REG_DWORD | 1 / 0 | 1 (marcado) | Microsoft Defender Antivírus (arquivos não críticos) |
-| `SetupLogFiles` | REG_DWORD | 1 / 0 | 1 (marcado) | Arquivos de log de instalação e de atualização do Windows |
+| `SetupLogFiles` | REG_DWORD | 1 / 0 | 1 (marcado) | Arquivos de log de instalação e atualização do Windows |
 | `MemoryDumps` | REG_DWORD | 1 / 0 | 1 (marcado) | Arquivos de despejo de memória de erros do sistema (dump e minidump) |
 | `OldChkDskFiles` | REG_DWORD | 1 / 0 | 1 (marcado) | Arquivos antigos do ChkDsk |
 | `RetailDemo` | REG_DWORD | 1 / 0 | 1 (marcado) | Conteúdo offline do modo de demonstração (RetailDemo) |
@@ -183,68 +218,73 @@ Executa a Limpeza de Disco do Windows de forma silenciosa (cleanmgr.exe /sagerun
 | `BranchCache` | REG_DWORD | 1 / 0 | 1 (marcado) | BranchCache |
 | `FeedbackHub` | REG_DWORD | 1 / 0 | 1 (marcado) | Arquivos de log do Hub de Comentários |
 | `DiagnosticDataViewer` | REG_DWORD | 1 / 0 | 1 (marcado) | Banco de dados do Visualizador de Dados de Diagnóstico |
-| `OfflinePages` | REG_DWORD | 1 / 0 | 1 (marcado) | Páginas offline |
+| `OfflinePages` | REG_DWORD | 1 / 0 | 1 (marcado) | Páginas da Web offline |
 | `TemporarySyncFiles` | REG_DWORD | 1 / 0 | 1 (marcado) | Arquivos de sincronização temporários |
 | `ContentIndexer` | REG_DWORD | 1 / 0 | 0 | Arquivos antigos do Indexador de Conteúdo |
 | `UpdateCleanup` | REG_DWORD | 1 / 0 | 1 (marcado) | Limpeza de atualizações do Windows |
-| `RecycleBin` | REG_DWORD | 1 / 0 | 0 | Lixeira (perfil do sistema - para todos os usuários use a Limpeza estendida) |
-| `DeviceDriverPackages` | REG_DWORD | 1 / 0 | 0 | Pacotes de driver de dispositivo antigos |
+| `RecycleBin` | REG_DWORD | 1 / 0 | 0 | Lixeira (perfil SYSTEM - para todos os usuários utilize a Limpeza multiusuário) |
+| `DeviceDriverPackages` | REG_DWORD | 1 / 0 | 0 | Pacotes de drivers de dispositivo antigos |
 | `LanguagePacks` | REG_DWORD | 1 / 0 | 0 | Recursos de idioma não utilizados |
 | `UserFileVersions` | REG_DWORD | 1 / 0 | 0 | Versões de arquivos de usuário (Histórico de Arquivos) |
-| `UpgradeDiscardedFiles` | REG_DWORD | 1 / 0 | 0 | Arquivos descartados da atualização do Windows (CUIDADO) |
-| `WindowsESDFiles` | REG_DWORD | 1 / 0 | 0 | Arquivos de instalação ESD do Windows (CUIDADO: impede Redefinir o PC com essa fonte) |
-| `PreviousInstallations` | REG_DWORD | 1 / 0 | 0 | Instalações anteriores do Windows - Windows.old (CUIDADO: impede reverter a atualização) |
+| `UpgradeDiscardedFiles` | REG_DWORD | 1 / 0 | 0 | Arquivos descartados da atualização do Windows (CUIDADO: irreversível) |
+| `WindowsESDFiles` | REG_DWORD | 1 / 0 | 0 | Arquivos de instalação ESD do Windows (CUIDADO: afeta Redefinir o PC) |
+| `PreviousInstallations` | REG_DWORD | 1 / 0 | 0 | Instalações anteriores do Windows - Windows.old (CUIDADO: impede rollback) |
 | `TimeoutMinutes` | REG_DWORD | 5 – 240 | 60 | Tempo limite da Limpeza de Disco (minutos): |
 
 
-### Limpeza estendida (Lixeira e Temp de todos os usuários)
+### Limpeza multiusuário de perfis e caches do sistema
 
-*Intune (en-US):* **Extended cleanup (Recycle Bin and Temp of all users)** &nbsp;·&nbsp; *ID:* `WAR_ExtendedCleanup` &nbsp;·&nbsp; *Chave:* `HKLM\Software\Policies\WinAutoRepair\ExtendedCleanup`
+*Intune (en-US):* **Multi-user profile and system cache cleanup** &nbsp;·&nbsp; *ID:* `WAR_ProfileCleanup` &nbsp;·&nbsp; *Chave:* `HKLM\Software\Policies\WinAutoRepair\ProfileCleanup`
 
-Complementa a Limpeza de Disco com limpezas que o cleanmgr não alcança quando executado como SYSTEM.
+Complementa o cleanmgr (que, ao rodar como SYSTEM, enxerga apenas o perfil de sistema nas categorias por usuário) realizando higienização segura com filtro de idade mínima.
 
 
 | Valor | Tipo | Valores | Padrão | Opção |
 |---|---|---|---|---|
 | `Enabled` | REG_DWORD | 1 = Habilitada, 0 = Desabilitada | — | Estado da política |
-| `RecycleBinAllUsers` | REG_DWORD | 1 / 0 | 0 | Esvaziar a Lixeira de todos os usuários (todas as unidades fixas) |
-| `RecycleBinAgeDays` | REG_DWORD | 0 – 365 | 30 | Somente itens excluídos há mais de (dias, 0 = todos): |
-| `UserTempAllProfiles` | REG_DWORD | 1 / 0 | 1 (marcado) | Limpar a pasta Temp de todos os perfis de usuário |
-| `WindowsTemp` | REG_DWORD | 1 / 0 | 1 (marcado) | Limpar C:\Windows\Temp |
-| `TempAgeDays` | REG_DWORD | 1 – 365 | 7 | Somente arquivos temporários não modificados há mais de (dias): |
+| `RecycleBinAllUsers` | REG_DWORD | 1 / 0 | 0 | Limpar a Lixeira de todos os usuários (todas as unidades fixas) |
+| `RecycleBinMinAgeDays` | REG_DWORD | 0 – 365 | 30 | Excluir itens da Lixeira com mais de (dias, 0 = esvaziar tudo): |
+| `UserTempAllProfiles` | REG_DWORD | 1 / 0 | 1 (marcado) | Limpar pasta Temp (AppData\Local\Temp) de todos os perfis de usuário |
+| `WindowsTemp` | REG_DWORD | 1 / 0 | 1 (marcado) | Limpar pasta C:\Windows\Temp |
+| `TempMinAgeDays` | REG_DWORD | 1 – 365 | 7 | Excluir arquivos temporários sem modificação há mais de (dias): |
+| `SoftwareDistributionCache` | REG_DWORD | 1 / 0 | 0 | Limpar pacotes antigos em C:\Windows\SoftwareDistribution\Download |
+| `SoftwareDistributionAgeDays` | REG_DWORD | 7 – 365 | 30 | Idade mínima dos pacotes em SoftwareDistribution\Download (dias): |
 
 
-## 05 - Logs e reinicialização
+## 07 - Logs no Intune (IME) e Pós-Execução
 
 
-### Logs de execução
+### Logs na pasta do Intune (CMTrace), JSON e Eventos do Windows
 
-*Intune (en-US):* **Execution logs** &nbsp;·&nbsp; *ID:* `WAR_Logging` &nbsp;·&nbsp; *Chave:* `HKLM\Software\Policies\WinAutoRepair\Logging`
+*Intune (en-US):* **Intune (IME) folder logs (CMTrace), JSON telemetry and Event Log** &nbsp;·&nbsp; *ID:* `WAR_Logging` &nbsp;·&nbsp; *Chave:* `HKLM\Software\Policies\WinAutoRepair\Logging`
 
-Configura os logs do WinAutoRepair.
-
-
-| Valor | Tipo | Valores | Padrão | Opção |
-|---|---|---|---|---|
-| `Level` | REG_DWORD | 1 = Normal<br>2 = Detalhado | 1 | Nível de log: |
-| `MaxLogSizeMB` | REG_DWORD | 1 – 50 | 5 | Tamanho máximo do log (MB): |
-| `LogArchives` | REG_DWORD | 0 – 10 | 3 | Arquivos de histórico mantidos: |
-| `EventLog` | REG_DWORD | 1 / 0 | 1 (marcado) | Gravar o resultado no Log de Eventos do Windows (Aplicativo, origem WinAutoRepair) |
-| `CollectSfcDetails` | REG_DWORD | 1 / 0 | 1 (marcado) | Copiar as linhas [SR] do CBS.log para WinAutoRepair-SFC.log |
-| `CollectDismLog` | REG_DWORD | 1 / 0 | 1 (marcado) | Gravar o log detalhado do DISM em WinAutoRepair-DISM.log |
-| `LogDirectory` | REG_SZ | texto (até 260) | (vazio) | Pasta de logs (em branco = pasta de logs do Intune): |
-
-
-### Reinicialização após o reparo
-
-*Intune (en-US):* **Restart after repair** &nbsp;·&nbsp; *ID:* `WAR_Reboot` &nbsp;·&nbsp; *Chave:* `HKLM\Software\Policies\WinAutoRepair\Reboot`
-
-Define o que fazer quando o DISM ou o SFC indicarem que é necessário reiniciar para concluir o reparo (código 3010 ou reinicialização pendente).
+Configura a gravação de logs e telemetria local de execução.
 
 
 | Valor | Tipo | Valores | Padrão | Opção |
 |---|---|---|---|---|
-| `Behavior` | REG_DWORD | 0 = Não reiniciar (somente registrar)<br>1 = Reiniciar somente se nenhum usuário estiver conectado<br>2 = Reiniciar com aviso (contagem regressiva) | 0 | Quando for necessário reiniciar: |
-| `CountdownMinutes` | REG_DWORD | 5 – 1440 | 30 | Tempo de aviso antes de reiniciar (minutos): |
-| `Message` | REG_SZ | texto (até 400) | (vazio) | Mensagem exibida ao usuário (opcional): |
+| `Configured` | REG_DWORD | 1 = Habilitada, 0 = Desabilitada | — | Estado da política |
+| `Level` | REG_DWORD | 1 = Normal (recomendado)<br>2 = Detalhado / Verbose (inclui saída completa de console) | 1 | Nível de detalhamento do log: |
+| `MaxLogSizeMB` | REG_DWORD | 1 – 50 | 5 | Tamanho máximo antes da rotação (MB): |
+| `MaxLogArchives` | REG_DWORD | 1 – 10 | 4 | Quantidade de arquivos históricos mantidos: |
+| `WriteEventLog` | REG_DWORD | 1 / 0 | 1 (marcado) | Registrar eventos no Log de Eventos do Windows (Aplicativo / WinAutoRepair) |
+| `ExportSfcCbsLog` | REG_DWORD | 1 / 0 | 1 (marcado) | Exportar extrato [SR] do CBS.log para WinAutoRepair-SFC.log |
+| `ExportDismLog` | REG_DWORD | 1 / 0 | 1 (marcado) | Exportar log detalhado da sessão DISM para WinAutoRepair-DISM.log |
+| `ExportJsonSummary` | REG_DWORD | 1 / 0 | 1 (marcado) | Exportar relatório estruturado JSON para WinAutoRepair-Summary.json |
+| `CustomLogDirectory` | REG_SZ | texto (até 260) | (vazio) | Pasta de logs personalizada (em branco = pasta oficial do Intune IME): |
+
+
+### Reinicialização controlada pós-reparo
+
+*Intune (en-US):* **Controlled post-repair restart** &nbsp;·&nbsp; *ID:* `WAR_Reboot` &nbsp;·&nbsp; *Chave:* `HKLM\Software\Policies\WinAutoRepair\Reboot`
+
+Define o comportamento caso o DISM ou o SFC sinalize que uma reinicialização é necessária para concluir a substituição de arquivos protegidos em uso.
+
+
+| Valor | Tipo | Valores | Padrão | Opção |
+|---|---|---|---|---|
+| `Configured` | REG_DWORD | 1 = Habilitada, 0 = Desabilitada | — | Estado da política |
+| `Behavior` | REG_DWORD | 0 = Nunca reiniciar (somente registrar no log)<br>1 = Reiniciar somente se nenhum usuário estiver conectado<br>2 = Reiniciar com aviso e contagem regressiva | 0 | Ação quando o reparo exigir reinicialização: |
+| `CountdownMinutes` | REG_DWORD | 5 – 1440 | 30 | Contagem regressiva antes de reiniciar (minutos): |
+| `CustomMessage` | REG_SZ | texto (até 400) | (vazio) | Mensagem personalizada exibida ao usuário (opcional): |
 

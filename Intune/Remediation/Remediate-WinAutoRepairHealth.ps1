@@ -1,12 +1,12 @@
 <#
 .SYNOPSIS
-    Intune Remediations - remediation script: re-syncs WinAutoRepair and starts a maintenance run.
+    Intune Remediations - remediation script: restarts WinAutoRepair Windows Service and triggers a cycle.
 
 .DESCRIPTION
-    * If the engine is installed: runs "WinAutoRepair.ps1 -Mode Sync" (re-creates missing tasks) and, when the
-      policy is enabled, queues an immediate maintenance run (reason "Remediation") through the SYSTEM task.
-      Run conditions (power, free space, pending restart) and the startup delay still apply.
-    * If the engine is not installed: exits 1 (deploy the Win32 app or the platform script first).
+    * Ensures the WinAutoRepair Windows Service is set to Automatic and Running.
+    * When the maintenance policy is enabled, signals the service via "WinAutoRepair.exe trigger"
+      to start an immediate maintenance cycle in Session 0 (SYSTEM).
+    * Exits 1 if WinAutoRepair.msi is not installed.
 
     ASCII only on purpose.
 
@@ -15,31 +15,39 @@
 #>
 try {
     $programFiles = if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles }
-    $engine = Join-Path $programFiles 'WinAutoRepair\WinAutoRepair.ps1'
-    if (-not (Test-Path -LiteralPath $engine)) {
-        Write-Output 'WinAutoRepair engine not installed - deploy the Win32 app / platform script.'
+    $exePath = Join-Path $programFiles 'WinAutoRepair\WinAutoRepair.exe'
+    $svc = Get-Service -Name 'WinAutoRepair' -ErrorAction SilentlyContinue
+
+    if (-not (Test-Path -LiteralPath $exePath) -or $null -eq $svc) {
+        Write-Output 'WinAutoRepair MSI is not installed - deploy WinAutoRepair.msi via Intune.'
         exit 1
     }
 
-    # Always use 64-bit Windows PowerShell (Intune may run this script in 32-bit).
-    $ps = Join-Path $env:SystemRoot 'SysNative\WindowsPowerShell\v1.0\powershell.exe'
-    if (-not (Test-Path -LiteralPath $ps)) { $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe' }
-    $sync = Start-Process -FilePath $ps -ArgumentList @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $engine), '-Mode', 'Sync', '-Trigger', 'Task') -Wait -PassThru -WindowStyle Hidden
+    Set-Service -Name 'WinAutoRepair' -StartupType Automatic -ErrorAction SilentlyContinue
+    if ($svc.Status -ne 'Running') {
+        Start-Service -Name 'WinAutoRepair' -ErrorAction Stop
+    }
 
     $hklm = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
-    $policy = $hklm.OpenSubKey('SOFTWARE\Policies\WinAutoRepair')
+    $polKey = $hklm.OpenSubKey('SOFTWARE\Policies\WinAutoRepair')
     $enabled = $false
-    if ($policy) { $enabled = ([int]$policy.GetValue('Enabled', 0) -eq 1); $policy.Close() }
+    if ($polKey) {
+        $enabled = ([int]$polKey.GetValue('Enabled', 0) -eq 1)
+        $polKey.Close()
+    }
+
     if (-not $enabled) {
-        Write-Output "Sync done (exit $($sync.ExitCode)). Policy is not enabled - no maintenance queued."
+        Write-Output 'WinAutoRepair service is running. Policy is not enabled - no cycle triggered.'
         exit 0
     }
 
-    $state = $hklm.CreateSubKey('SOFTWARE\WinAutoRepair')
-    $state.SetValue('PendingReason', 'Remediation', [Microsoft.Win32.RegistryValueKind]::String)
-    $state.Close()
-    Start-ScheduledTask -TaskPath '\WinAutoRepair\' -TaskName 'WinAutoRepair - Maintenance' -ErrorAction Stop
-    Write-Output "Sync done (exit $($sync.ExitCode)). Maintenance run queued (reason: Remediation)."
+    $out = & $exePath trigger 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) {
+        Write-Output "Service running, but trigger returned $($LASTEXITCODE): $($out.Trim())"
+        exit 1
+    }
+
+    Write-Output "Service running and maintenance cycle triggered: $($out.Trim())"
     exit 0
 }
 catch {

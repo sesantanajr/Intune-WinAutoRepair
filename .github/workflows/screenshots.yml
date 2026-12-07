@@ -16,6 +16,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
       - name: Capture screenshots (UI)
         shell: powershell
         run: .\tools\screenshots\Capture-Screenshots.ps1 -Part Ui -OutDir "$env:RUNNER_TEMP\screens"
@@ -32,6 +37,11 @@ jobs:
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
 
       - name: Capture screenshots (console)
         shell: powershell

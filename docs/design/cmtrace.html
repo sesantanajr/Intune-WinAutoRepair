@@ -213,109 +213,103 @@
       </thead>
       <tbody>
         <tr>
-          <td>Instalando WinAutoRepair 1.0.0 em 'C:\Program Files\WinAutoRepair'.</td>
-          <td>Install</td>
-          <td>12/07/2026 12:42:20.568</td>
-          <td>5096 (0x13E8)</td>
+          <td>Serviço WinAutoRepair 2.0.0 iniciado como SYSTEM (PID 2480). Monitorando HKLM\SOFTWARE\Policies\WinAutoRepair em tempo real.</td>
+          <td>Service</td>
+          <td>12/07/2026 02:00:01.114</td>
+          <td>4 (0x0004)</td>
         </tr>
         <tr>
-          <td>Tarefa '\WinAutoRepair\WinAutoRepair - Sync' registrada (inicialização, retomada e a cada hora).</td>
-          <td>Install</td>
-          <td>12/07/2026 12:42:21.029</td>
-          <td>5096 (0x13E8)</td>
+          <td>Política sincronizada (Agente=Ativo, Modo=Full, Agendamento=Semanal (Seg, Qua, Sex) às 02:00, dispersão de até 30 min).</td>
+          <td>Policy</td>
+          <td>12/07/2026 02:00:01.418</td>
+          <td>7 (0x0007)</td>
         </tr>
         <tr>
-          <td>Tarefa de manutenção criada: Semanal (Seg, Qua, Sex) às 02:00, atraso aleatório de até 30 min.</td>
-          <td>Sync</td>
-          <td>12/07/2026 12:42:21.492</td>
-          <td>5096 (0x13E8)</td>
+          <td>==== Início da manutenção WinAutoRepair 2.0.0 | motivo: Scheduled | modo: Full ====</td>
+          <td>Engine</td>
+          <td>12/07/2026 02:00:02.012</td>
+          <td>7 (0x0007)</td>
         </tr>
         <tr>
-          <td>==== Início da manutenção WinAutoRepair 1.0.0 | motivo: Scheduled | escopo: All | conta: NT AUTHORITY\SYSTEM ====</td>
-          <td>Run</td>
-          <td>12/07/2026 12:42:22.817</td>
-          <td>7848 (0x1EA8)</td>
+          <td>Categorias habilitadas (20): Active Setup Temp Folders; D3D Shader Cache; Delivery Optimization Files; Setup Log Files; Temporary Files; Update Cleanup...</td>
+          <td>Cleanmgr</td>
+          <td>12/07/2026 02:00:02.185</td>
+          <td>7 (0x0007)</td>
+        </tr>
+        <tr>
+          <td>Limpeza de Disco: Success - Espaço liberado: 1.48 GB. (duração 4m12s)</td>
+          <td>Cleanmgr</td>
+          <td>12/07/2026 02:04:14.402</td>
+          <td>7 (0x0007)</td>
+        </tr>
+        <tr>
+          <td>Temp de todos os perfis (&gt; 7 dias): 64 arquivos, 312.5 MB, 0 em uso/ignorados.</td>
+          <td>Cleanup</td>
+          <td>12/07/2026 02:04:15.110</td>
+          <td>7 (0x0007)</td>
         </tr>
         <tr>
           <td>Executando: dism.exe /Online /Cleanup-Image /RestoreHealth /English /NoRestart /LogPath:"...\WinAutoRepair-DISM.log" /LogLevel:3</td>
           <td>DISM</td>
-          <td>12/07/2026 12:42:22.905</td>
-          <td>7848 (0x1EA8)</td>
+          <td>12/07/2026 02:04:15.308</td>
+          <td>7 (0x0007)</td>
         </tr>
         <tr>
           <td>DISM RestoreHealth: Success - Operação de restauração concluída com êxito. (duração 8m01s)</td>
           <td>DISM</td>
-          <td>12/07/2026 12:50:24.247</td>
-          <td>7848 (0x1EA8)</td>
+          <td>12/07/2026 02:12:16.712</td>
+          <td>7 (0x0007)</td>
         </tr>
         <tr>
           <td>Executando: sfc.exe /scannow (tempo limite: 90 min)</td>
           <td>SFC</td>
-          <td>12/07/2026 12:50:24.417</td>
-          <td>7848 (0x1EA8)</td>
+          <td>12/07/2026 02:12:16.890</td>
+          <td>7 (0x0007)</td>
         </tr>
         <tr class="warn">
           <td>SFC: Warning - Arquivos corrompidos encontrados e reparados com êxito. (duração 1m20s)</td>
           <td>SFC</td>
-          <td>12/07/2026 12:51:45.399</td>
-          <td>7848 (0x1EA8)</td>
-        </tr>
-        <tr>
-          <td>Itens selecionados (20): Active Setup Temp Folders; D3D Shader Cache; Delivery Optimization Files; Setup Log Files; Temporary Files; Update Cleanup...</td>
-          <td>Cleanmgr</td>
-          <td>12/07/2026 12:51:45.435</td>
-          <td>7848 (0x1EA8)</td>
-        </tr>
-        <tr>
-          <td>Limpeza de Disco: Success - Espaço liberado: 82.9 MB. (duração 34m53s)</td>
-          <td>Cleanmgr</td>
-          <td>12/07/2026 13:26:39.189</td>
-          <td>7848 (0x1EA8)</td>
-        </tr>
-        <tr>
-          <td>Lixeira de todos os usuários (&gt; 30 dias): 0 arquivos, 0 bytes, 0 ignorados.</td>
-          <td>Cleanup</td>
-          <td>12/07/2026 13:26:39.224</td>
-          <td>7848 (0x1EA8)</td>
-        </tr>
-        <tr>
-          <td>Temp de todos os perfis (&gt; 7 dias): 42 arquivos, 245.3 MB, 0 ignorados.</td>
-          <td>Cleanup</td>
-          <td>12/07/2026 13:26:39.313</td>
-          <td>7848 (0x1EA8)</td>
+          <td>12/07/2026 02:13:37.204</td>
+          <td>7 (0x0007)</td>
         </tr>
         <tr class="selected">
-          <td>Resumo: DISM RestoreHealth=Success/Repaired | SFC=Repaired | Cleanmgr=Success 82.9 MB | Limpeza estendida=Success 245.3 MB</td>
-          <td>Run</td>
-          <td>12/07/2026 13:26:39.470</td>
-          <td>7848 (0x1EA8)</td>
+          <td>Resumo: Limpeza de Disco (cleanmgr)=Success (1.48 GB) | Limpeza multiusuário=Success (312.5 MB) | DISM RestoreHealth=Success/Repaired | SFC /scannow=Warning/Repaired</td>
+          <td>Engine</td>
+          <td>12/07/2026 02:13:37.410</td>
+          <td>7 (0x0007)</td>
         </tr>
         <tr>
-          <td>Espaço total liberado: 328.2 MB</td>
-          <td>Run</td>
-          <td>12/07/2026 13:26:39.474</td>
-          <td>7848 (0x1EA8)</td>
+          <td>Espaço total liberado: 1.79 GB</td>
+          <td>Engine</td>
+          <td>12/07/2026 02:13:37.414</td>
+          <td>7 (0x0007)</td>
         </tr>
         <tr class="warn">
-          <td>==== Manutenção concluída: Warning | duração 44m16s ====</td>
-          <td>Run</td>
-          <td>12/07/2026 13:26:39.476</td>
-          <td>7848 (0x1EA8)</td>
+          <td>==== Manutenção concluída: Warning | duração 13m35s ====</td>
+          <td>Engine</td>
+          <td>12/07/2026 02:13:37.419</td>
+          <td>7 (0x0007)</td>
         </tr>
         <tr class="warn">
-          <td>A manutenção iniciada em 2026-12-07 02:00 foi interrompida por reinicialização/desligamento. Retomando (tentativa 1 de 3).</td>
-          <td>Sync</td>
-          <td>12/07/2026 13:37:40.422</td>
-          <td>1292 (0x050C)</td>
+          <td>Desligamento/reinicialização do sistema detectado durante 'SFC_Pass1'. Checkpoint salvo (2 etapas concluídas) para retomada automática no próximo boot.</td>
+          <td>Resilience</td>
+          <td>12/09/2026 02:09:18.512</td>
+          <td>9 (0x0009)</td>
+        </tr>
+        <tr>
+          <td>Etapa 'Cleanmgr' já concluída antes da interrupção — reutilizando checkpoint.</td>
+          <td>Checkpoint</td>
+          <td>12/09/2026 08:14:05.102</td>
+          <td>6 (0x0006)</td>
         </tr>
       </tbody>
     </table>
   </div>
 
   <div class="details">
-    <div class="details-hdr">Entry Details — WinAutoRepair.ps1 (type="2" Warning · Component="Run" · Thread=7848)</div>
-    <div class="details-body">Resumo: DISM RestoreHealth=Success/Repaired | SFC=Repaired | Cleanmgr=Success 82.9 MB | Limpeza estendida=Success 245.3 MB
-Arquivos auxiliares gerados na pasta do IME: WinAutoRepair-DISM.log · WinAutoRepair-SFC.log · WinAutoRepair-Status.json</div>
+    <div class="details-hdr">Entry Details — file="WinAutoRepair.exe" (context="SYSTEM" · type="2" Warning · Component="Engine")</div>
+    <div class="details-body">Resumo: Limpeza de Disco (cleanmgr)=Success (1.48 GB) | Limpeza multiusuário=Success (312.5 MB) | DISM RestoreHealth=Success/Repaired | SFC /scannow=Warning/Repaired
+Artefatos exportados na pasta do Intune (IME): WinAutoRepair-DISM.log · WinAutoRepair-SFC.log · WinAutoRepair-Summary.json</div>
   </div>
 
   <div class="statusbar">

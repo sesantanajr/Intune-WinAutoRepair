@@ -1,19 +1,22 @@
 # Changelog
 
-## [1.0.0] - 2026-12-07
+## [2.0.0] - 2026-12-07
 
-### Adicionado
-- `ADMX/WinAutoRepair.admx` + ADML `en-US` (Intune) e `pt-BR` (GPO): 13 políticas de computador em 5 categorias
-  (geral, agendamento e resiliência, reparo DISM/SFC, Limpeza de Disco, logs e reinicialização), sem dependências de outros ADMX.
-- `src/WinAutoRepair.ps1`: mecanismo único executado como SYSTEM
-  - tarefas `\WinAutoRepair\WinAutoRepair - Sync` (boot, retomada, a cada hora) e `\WinAutoRepair\WinAutoRepair - Maintenance` (agendamento da política);
-  - DISM (CheckHealth/ScanHealth/RestoreHealth/inteligente, `/Source`, `/LimitAccess`, `/StartComponentCleanup`, `/ResetBase`);
-  - SFC (`/scannow`, `/verifyonly`) com resultado independente de idioma (CBS.log `[SR]`);
-  - Limpeza de Disco silenciosa (`cleanmgr /sagerun:4242`) com 28 itens selecionáveis e limpeza estendida (Lixeira por idade e Temp de todos os perfis);
-  - execução perdida, retomada após reinício/desligamento (limite de tentativas), adiamento por bateria/espaço/reinicialização pendente;
-  - execução sob demanda por token; reinicialização opcional pós-reparo;
-  - logs CMTrace na pasta de logs do Intune (IME), rotação, resumo JSON estruturado (`WinAutoRepair-Status.json`), `-Mode Status -Json` e Log de Eventos (IDs 1000–1021).
-- Scripts do Intune: detecção do app Win32, par de Correções (relatório de saúde e correção) e Conformidade Personalizada (`Discover-WinAutoRepairCompliance.ps1` + `WinAutoRepair-ComplianceRules.json`).
-- `tools/Build-IntunePackage.ps1`: empacotamento automatizado de `WinAutoRepair.intunewin`, ZIPs e `SHA256SUMS.txt`.
-- Documentação completa com diagramas Mermaid, referência automática de políticas (`docs/POLICIES.md`), capa e 8 prints reais do Windows.
-- Testes Pester (unitários e integração em Windows Server 2022/2025), PSScriptAnalyzer e workflows de CI e release (`.intunewin`).
+### Refatorado (Arquitetura Nativa MSI + Serviço Windows + ADMX v2.0)
+- **Instalador Windows Installer 64-bit (`WinAutoRepair.msi`, WiX Toolset v5)**:
+  - Implantação nativa no Microsoft Intune (LOB MSI direto ou Win32 `.intunewin` com detecção automática de `ProductCode`) e em GPO (*Software Installation*), sem necessidade de scripts de instalação.
+  - Suporte transacional a `MajorUpgrade` (preservando histórico entre versões), rollback automático, registro nativo da fonte `WinAutoRepair` no Windows Event Log e propriedade opcional `INSTALL_LOCAL_ADMX=1`.
+- **Serviço Windows Nativo + CLI (`WinAutoRepair.exe`, C# `.NET Framework 4.8` x64, zero dependências externas)**:
+  - Executa silenciosamente na Sessão 0 como `NT AUTHORITY\SYSTEM`, imune a bloqueios de `ExecutionPolicy` do PowerShell, AppLocker de scripts ou Constrained Language Mode.
+  - Monitoramento em tempo real de `HKLM\SOFTWARE\Policies\WinAutoRepair` via Win32 `RegNotifyChangeKeyValue` (< 1s de reação a políticas do Intune/GPO e tokens sob demanda).
+  - Tratamento nativo de eventos de energia (`OnPowerEvent` para despertar de suspensão/hibernação/Inicialização Rápida e conexão de fonte AC) e desligamento (`OnShutdown` com salvamento limpo de estado).
+  - **Step-Level Checkpoint Journal**: retomada inteligente pós-reinício a partir da etapa exata interrompida, sem repetir etapas já concluídas no mesmo ciclo, com proteção anti-loop (`MaxResumeAttempts`).
+  - CLI integrada no mesmo executável: `WinAutoRepair.exe status [--json]`, `policy [--json]`, `trigger`, `run [--force] [--audit|--repair-only|--cleanup-only]` e `version`.
+- **Templates `WinAutoRepair.admx` e `WinAutoRepair.adml` (`en-US` e `pt-BR`) redesenhados (Revisão 2.0)**:
+  - 14 políticas corporativas organizadas em 7 categorias claras, com semântica tri-estado explícita (*Não configurada* / *Habilitada* / *Desabilitada*) em todas as políticas.
+  - Novos recursos de política: Modo Auditoria (*ScanHealth + VerifyOnly*), 5 frequências de agendamento (Diária, Semanal, Quinzenal, Mensal por dia fixo/último dia e Mensal por N-ésima ocorrência de dia da semana pós-*Patch Tuesday*), Janela de Manutenção horária, proteção de rede tarifada (4G/5G), controle de prioridade de CPU (`BelowNormal`/`Idle`/`Normal`), estratégia inteligente `Limpeza -> DISM -> SFC` ou `Inteligente Adaptativo`, 28 categorias do `cleanmgr` e limpeza multiusuário de perfis.
+- **Logs e Telemetria no Intune (IME)**:
+  - Gravação padrão direta em `C:\ProgramData\Microsoft\IntuneManagementExtension\Logs`: `WinAutoRepair.log` (CMTrace UTF-8 BOM), `WinAutoRepair-DISM.log` (`/LogLevel:3`), `WinAutoRepair-SFC.log` (`[SR]` do `CBS.log`) e `WinAutoRepair-Summary.json` (esquema v2.0).
+- **Testes e Automação**:
+  - Suíte xUnit C# (`WinAutoRepair.Core.Tests`) validando paridade bidirecional 100% entre ADMX, ADML (`en-US` e `pt-BR`) e esquema C#, matemática das 5 frequências e retomada por checkpoint.
+  - Suíte Pester de integração real do MSI e do Serviço Windows em Windows Server 2022 e 2025.

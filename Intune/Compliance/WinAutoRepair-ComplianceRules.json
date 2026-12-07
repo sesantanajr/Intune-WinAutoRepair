@@ -1,7 +1,7 @@
 {
   "Rules": [
     {
-      "SettingName": "EngineInstalled",
+      "SettingName": "AgentInstalled",
       "Operator": "IsEquals",
       "DataType": "Boolean",
       "Operand": true,
@@ -9,18 +9,18 @@
       "RemediationStrings": [
         {
           "Language": "en_US",
-          "Title": "WinAutoRepair engine is not installed",
-          "Description": "The automated Windows maintenance engine (WinAutoRepair) is missing on this device. Sync with Microsoft Intune via Company Portal to install it."
+          "Title": "WinAutoRepair MSI agent is not installed",
+          "Description": "The WinAutoRepair maintenance package (WinAutoRepair.msi) is not installed on this device. Sync with Microsoft Intune via Company Portal."
         },
         {
           "Language": "pt_BR",
-          "Title": "O mecanismo WinAutoRepair nao esta instalado",
-          "Description": "O mecanismo de manutencao automatica do Windows (WinAutoRepair) nao foi encontrado neste dispositivo. Sincronize com o Microsoft Intune pelo Portal da Empresa."
+          "Title": "O agente MSI do WinAutoRepair nao esta instalado",
+          "Description": "O pacote de manutencao WinAutoRepair (WinAutoRepair.msi) nao foi encontrado neste dispositivo. Sincronize com o Microsoft Intune pelo Portal da Empresa."
         }
       ]
     },
     {
-      "SettingName": "SyncTaskReady",
+      "SettingName": "ServiceRunning",
       "Operator": "IsEquals",
       "DataType": "Boolean",
       "Operand": true,
@@ -28,13 +28,13 @@
       "RemediationStrings": [
         {
           "Language": "en_US",
-          "Title": "WinAutoRepair synchronization task is missing or disabled",
-          "Description": "The scheduled synchronization task for WinAutoRepair is not active. Sync your device in Company Portal or contact IT support."
+          "Title": "WinAutoRepair Windows Service is not running",
+          "Description": "The WinAutoRepair Maintenance Agent Windows Service is stopped or missing. Restart the device or sync in Company Portal."
         },
         {
           "Language": "pt_BR",
-          "Title": "A tarefa de sincronizacao do WinAutoRepair esta ausente ou desativada",
-          "Description": "A tarefa agendada de sincronizacao do WinAutoRepair nao esta ativa. Sincronize o dispositivo no Portal da Empresa ou acione o suporte de TI."
+          "Title": "O servico do Windows WinAutoRepair nao esta em execucao",
+          "Description": "O servico WinAutoRepair Maintenance Agent esta parado ou ausente. Reinicie o computador ou sincronize no Portal da Empresa."
         }
       ]
     },
@@ -48,11 +48,11 @@
         {
           "Language": "en_US",
           "Title": "Last Windows system integrity repair failed",
-          "Description": "The most recent SFC/DISM maintenance run reported a failure. Restart the device and contact IT support if the issue persists."
+          "Description": "The most recent SFC/DISM maintenance cycle reported a failure. Restart the device and contact IT support if the issue persists."
         },
         {
           "Language": "pt_BR",
-          "Title": "A ultima manutencao de integridade do Windows falhou",
+          "Title": "O ultimo ciclo de reparo de integridade do Windows falhou",
           "Description": "A execucao mais recente do reparo SFC/DISM registrou falha. Reinicie o computador e procure o suporte de TI caso o problema persista."
         }
       ]
@@ -72,7 +72,7 @@
         {
           "Language": "pt_BR",
           "Title": "A manutencao automatica do Windows esta atrasada",
-          "Description": "Este dispositivo nao conclui um ciclo de manutencao automatica ha mais de 35 dias. Mantenha o equipamento conectado a tomada para permitir a execucao."
+          "Description": "Este dispositivo nao conclui um ciclo de manutencao automatica ha mais de 35 dias. Mantenha o equipamento conectado a tomada AC para permitir a execucao."
         }
       ]
     }

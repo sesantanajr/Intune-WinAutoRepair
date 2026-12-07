@@ -1,37 +1,35 @@
 <#
 .SYNOPSIS
-    Intune Win32 app - detection script for Intune-WinAutoRepair.
+    Intune Win32 app - optional custom detection script for WinAutoRepair v2.0 (MSI).
 
 .DESCRIPTION
-    Detected (exit 0 + STDOUT) when:
-      * %ProgramFiles%\WinAutoRepair\WinAutoRepair.ps1 exists;
-      * HKLM\SOFTWARE\WinAutoRepair\Version >= $RequiredVersion;
-      * the scheduled task "\WinAutoRepair\WinAutoRepair - Sync" exists.
+    Note: When deploying WinAutoRepair.msi (LOB or Win32 .intunewin), Microsoft Intune automatically
+    detects installation via the MSI ProductCode. Use this script only if you prefer custom script
+    detection validating both the binary version and the Windows Service registration.
 
-    Works in both 32-bit and 64-bit PowerShell (uses the 64-bit registry view and ProgramW6432).
-    ASCII only on purpose (Intune detection scripts must not depend on file encoding).
+    Detected (exit 0 + STDOUT) when:
+      * %ProgramFiles%\WinAutoRepair\WinAutoRepair.exe exists with FileVersion >= $RequiredVersion;
+      * Windows Service "WinAutoRepair" is registered.
+
+    ASCII only on purpose.
 
 .NOTES
     https://github.com/sesantanajr/Intune-WinAutoRepair
 #>
-$RequiredVersion = '1.0.0'
+$RequiredVersion = [version]'2.0.0.0'
 
 try {
     $programFiles = if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles }
-    $engine = Join-Path $programFiles 'WinAutoRepair\WinAutoRepair.ps1'
-    if (-not (Test-Path -LiteralPath $engine)) { exit 1 }
+    $exePath = Join-Path $programFiles 'WinAutoRepair\WinAutoRepair.exe'
+    if (-not (Test-Path -LiteralPath $exePath)) { exit 1 }
 
-    $hklm = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
-    $key = $hklm.OpenSubKey('SOFTWARE\WinAutoRepair')
-    if ($null -eq $key) { exit 1 }
-    $version = [string]$key.GetValue('Version', '')
-    $key.Close()
-    if (-not $version -or ([version]$version -lt [version]$RequiredVersion)) { exit 1 }
+    $fileVerRaw = (Get-Item -LiteralPath $exePath).VersionInfo.FileVersion
+    if (-not $fileVerRaw -or ([version]$fileVerRaw -lt $RequiredVersion)) { exit 1 }
 
-    $task = Get-ScheduledTask -TaskPath '\WinAutoRepair\' -TaskName 'WinAutoRepair - Sync' -ErrorAction SilentlyContinue
-    if ($null -eq $task) { exit 1 }
+    $svc = Get-Service -Name 'WinAutoRepair' -ErrorAction SilentlyContinue
+    if ($null -eq $svc) { exit 1 }
 
-    Write-Output "WinAutoRepair $version installed"
+    Write-Output "WinAutoRepair $fileVerRaw installed (Service: $($svc.Status))"
     exit 0
 }
 catch {

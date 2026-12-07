@@ -1,19 +1,14 @@
 <#
 .SYNOPSIS
-    Intune Custom Compliance - discovery script for Intune-WinAutoRepair.
+    Intune Custom Compliance - discovery script for WinAutoRepair v2.0 (MSI & Windows Service).
 
 .DESCRIPTION
     Outputs a single-line compressed JSON object evaluated against
     Intune/Compliance/WinAutoRepair-ComplianceRules.json:
-      * EngineInstalled      (Boolean) : WinAutoRepair.ps1 present in %ProgramFiles%\WinAutoRepair
-      * SyncTaskReady        (Boolean) : "\WinAutoRepair\WinAutoRepair - Sync" registered and enabled
+      * AgentInstalled       (Boolean) : %ProgramFiles%\WinAutoRepair\WinAutoRepair.exe exists
+      * ServiceRunning       (Boolean) : Windows Service "WinAutoRepair" is Running
       * LastRunHealthy       (Boolean) : LastRunResult is not Failed or Interrupted
-      * DaysSinceLastSuccess (Int64)   : days since LastSuccessUtc (or since InstalledUtc before first run; 999 if missing)
-
-    Intune settings:
-      Run this script using the logged on credentials : No
-      Enforce script signature check                  : No (or Yes if signed)
-      Run script in 64-bit PowerShell Host            : Yes
+      * DaysSinceLastSuccess (Int64)   : days since LastSuccessUtc (or ServiceStartedUtc before first run; 999 if missing)
 
     ASCII only on purpose.
 
@@ -34,17 +29,17 @@ function Get-Value64 {
 }
 
 $programFiles = if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles }
-$enginePath = Join-Path $programFiles 'WinAutoRepair\WinAutoRepair.ps1'
-$engineInstalled = Test-Path -LiteralPath $enginePath
+$exePath = Join-Path $programFiles 'WinAutoRepair\WinAutoRepair.exe'
+$agentInstalled = Test-Path -LiteralPath $exePath
 
-$syncTask = Get-ScheduledTask -TaskPath '\WinAutoRepair\' -TaskName 'WinAutoRepair - Sync' -ErrorAction SilentlyContinue
-$syncReady = ($null -ne $syncTask) -and ($syncTask.State -ne 'Disabled')
+$svc = Get-Service -Name 'WinAutoRepair' -ErrorAction SilentlyContinue
+$serviceRunning = ($null -ne $svc) -and ($svc.Status -eq 'Running')
 
 $lastResult = [string](Get-Value64 'SOFTWARE\WinAutoRepair' 'LastRunResult')
 $lastRunHealthy = $lastResult -notin @('Failed', 'Interrupted')
 
 $anchorText = [string](Get-Value64 'SOFTWARE\WinAutoRepair' 'LastSuccessUtc')
-if (-not $anchorText) { $anchorText = [string](Get-Value64 'SOFTWARE\WinAutoRepair' 'InstalledUtc') }
+if (-not $anchorText) { $anchorText = [string](Get-Value64 'SOFTWARE\WinAutoRepair' 'ServiceStartedUtc') }
 
 $daysSince = [int64]999
 if ($anchorText) {
@@ -55,8 +50,8 @@ if ($anchorText) {
 }
 
 $payload = [ordered]@{
-    EngineInstalled      = [bool]$engineInstalled
-    SyncTaskReady        = [bool]$syncReady
+    AgentInstalled       = [bool]$agentInstalled
+    ServiceRunning       = [bool]$serviceRunning
     LastRunHealthy       = [bool]$lastRunHealthy
     DaysSinceLastSuccess = [int64]$daysSince
 }

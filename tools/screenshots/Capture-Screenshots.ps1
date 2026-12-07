@@ -391,54 +391,73 @@ function Get-PolicyEntries {
     $e = New-Object System.Collections.Generic.List[object]
     $add = { param($sub, $name, $value) $key = if ($sub) { "$k\$sub" } else { $k }; $e.Add([pscustomobject]@{ Key = $key; Name = $name; Value = $value }) }
 
+    # 01 - Agente
     & $add '' 'Enabled' 1
-    # 02 - Agendamento: semanal, seg/qua/sex, 02:00, atraso aleatorio de ate 30 min
+    & $add '' 'OperationMode' 1
+    # 02 - Agendamento v2.0: semanal, seg/qua/sex, 02:00, jitter 30 min
+    & $add 'Schedule' 'Configured' 1
     & $add 'Schedule' 'Frequency' 2
     & $add 'Schedule' 'Hour' 2
     & $add 'Schedule' 'Minute' 0
     foreach ($d in 'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday') { & $add 'Schedule' $d ([int]($d -in @('Monday', 'Wednesday', 'Friday'))) }
-    & $add 'Schedule' 'DayOfMonth' 1
-    & $add 'Schedule' 'RandomDelayMinutes' 30
-    & $add 'Resilience' 'RunIfMissed' 1
-    & $add 'Resilience' 'ResumeAfterInterruption' 1
-    & $add 'Resilience' 'StartupDelayMinutes' 10
+    & $add 'Schedule' 'DayOfMonth' 15
+    & $add 'Schedule' 'MonthlyWeekOrdinal' 3
+    & $add 'Schedule' 'RandomJitterMinutes' 30
+    # 03 - Resiliencia v2.0 (com Checkpoint Journal)
+    & $add 'Resilience' 'Enabled' 1
+    & $add 'Resilience' 'CatchUpIfOff' 1
+    & $add 'Resilience' 'CatchUpMaxAgeDays' 30
+    & $add 'Resilience' 'ResumeOnInterruption' 1
+    & $add 'Resilience' 'UseStepCheckpoints' 1
+    & $add 'Resilience' 'BootDelayMinutes' 5
     & $add 'Resilience' 'MaxResumeAttempts' 3
-    & $add 'Resilience' 'WakeToRun' 0
-    & $add 'Conditions' 'AllowOnBattery' 0
-    & $add 'Conditions' 'MinBatteryPercent' 40
-    & $add 'Conditions' 'MinFreeSpaceGB' 2
-    & $add 'Conditions' 'MaxRuntimeHours' 4
-    & $add 'Conditions' 'DeferIfRebootPending' 1
-    # 03 - Reparo
-    & $add 'Repair' 'Order' 1
+    # 04 - Salvaguardas v2.0
+    & $add 'Safeguards' 'Configured' 1
+    & $add 'Safeguards' 'RequireAcPower' 1
+    & $add 'Safeguards' 'MinBatteryPercent' 40
+    & $add 'Safeguards' 'SkipDismOnMeteredNetwork' 1
+    & $add 'Safeguards' 'MinFreeSpaceGB' 2
+    & $add 'Safeguards' 'DeferRepairIfRebootPending' 1
+    & $add 'Safeguards' 'ProcessPriority' 1
+    & $add 'Safeguards' 'MaxCycleMinutes' 240
+    # 05 - Reparo v2.0
+    & $add 'Repair' 'Configured' 1
+    & $add 'Repair' 'ExecutionOrder' 1
     & $add 'DISM' 'Enabled' 1
     & $add 'DISM' 'Mode' ([int]$script:DismMode)
-    & $add 'DISM' 'Source' ''
+    & $add 'DISM' 'RepairSource' ''
     & $add 'DISM' 'LimitAccess' 0
-    & $add 'DISM' 'TimeoutMinutes' 60
+    & $add 'DISM' 'TimeoutMinutes' 120
     & $add 'SFC' 'Enabled' 1
     & $add 'SFC' 'Mode' 1
+    & $add 'SFC' 'RetryAfterDism' 1
     & $add 'SFC' 'TimeoutMinutes' 90
-    # 04 - Limpeza de Disco (itens padrao da ADML)
+    # 06 - Limpeza de Disco (itens padrao da ADML v2.0)
     & $add 'Cleanmgr' 'Enabled' 1
     foreach ($cb in $AdmlXml.policyDefinitionResources.resources.presentationTable.presentation | Where-Object { $_.id -eq 'WAR_Cleanmgr' } | ForEach-Object { $_.checkBox }) {
-        & $add 'Cleanmgr' $cb.refId ([int]($cb.defaultChecked -eq 'true'))
+        $checked = [int]($cb.defaultChecked -eq 'true')
+        if ($Part -eq 'Console' -and $cb.refId -in @('UpdateCleanup', 'WindowsDefender')) { $checked = 0 }
+        & $add 'Cleanmgr' $cb.refId $checked
     }
     & $add 'Cleanmgr' 'TimeoutMinutes' 60
-    & $add 'ExtendedCleanup' 'Enabled' 1
-    & $add 'ExtendedCleanup' 'RecycleBinAllUsers' 1
-    & $add 'ExtendedCleanup' 'RecycleBinAgeDays' 30
-    & $add 'ExtendedCleanup' 'UserTempAllProfiles' 1
-    & $add 'ExtendedCleanup' 'WindowsTemp' 1
-    & $add 'ExtendedCleanup' 'TempAgeDays' 7
-    # 05 - Logs
+    & $add 'ProfileCleanup' 'Enabled' 1
+    & $add 'ProfileCleanup' 'RecycleBinAllUsers' 1
+    & $add 'ProfileCleanup' 'RecycleBinMinAgeDays' 30
+    & $add 'ProfileCleanup' 'UserTempAllProfiles' 1
+    & $add 'ProfileCleanup' 'WindowsTemp' 1
+    & $add 'ProfileCleanup' 'TempMinAgeDays' 7
+    & $add 'ProfileCleanup' 'SoftwareDistributionCache' 0
+    & $add 'ProfileCleanup' 'SoftwareDistributionAgeDays' 30
+    # 07 - Logs
+    & $add 'Logging' 'Configured' 1
     & $add 'Logging' 'Level' 1
     & $add 'Logging' 'MaxLogSizeMB' 5
-    & $add 'Logging' 'LogArchives' 3
-    & $add 'Logging' 'EventLog' 1
-    & $add 'Logging' 'CollectSfcDetails' 1
-    & $add 'Logging' 'CollectDismLog' 1
-    & $add 'Logging' 'LogDirectory' ''
+    & $add 'Logging' 'MaxLogArchives' 4
+    & $add 'Logging' 'WriteEventLog' 1
+    & $add 'Logging' 'ExportSfcCbsLog' 1
+    & $add 'Logging' 'ExportDismLog' 1
+    & $add 'Logging' 'ExportJsonSummary' 1
+    & $add 'Logging' 'CustomLogDirectory' ''
     return $e
 }
 
@@ -485,9 +504,16 @@ function Set-Policy {
 }
 
 function Install-Engine {
-    Write-Step 'Installing the engine (-Mode Install)'
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $RepoRoot 'src\WinAutoRepair.ps1') -Mode Install | Out-Host
-    Write-Host "Install exit code: $LASTEXITCODE"
+    Write-Step 'Building and installing WinAutoRepair.msi (/qn)'
+    $distDir = Join-Path $RepoRoot 'dist'
+    $msi = Join-Path $distDir 'WinAutoRepair.msi'
+    if (-not (Test-Path -LiteralPath $msi)) {
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $RepoRoot 'tools\Build-Release.ps1') -OutputDirectory $distDir -SkipIntuneWin | Out-Host
+    }
+    $p = Start-Process -FilePath 'msiexec.exe' -ArgumentList "/i `"$msi`" /qn /norestart" -Wait -PassThru
+    Write-Host "MSI install exit code: $($p.ExitCode)"
+    if ($p.ExitCode -ne 0) { throw "MSI install failed ($($p.ExitCode))" }
+    Start-Sleep -Seconds 3
 }
 
 function Stop-Apps { foreach ($n in 'mmc', 'regedit') { Get-Process $n -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }; Start-Sleep -Seconds 1 }
@@ -611,6 +637,12 @@ function Invoke-GpeditCaptures {
     catch { Write-Host "gpedit-tree failed: $_"; Save-FullScreen 'gpedit-tree-error'; Write-TopWindows 'gpedit' }
 
     try {
+        $main = Open-Gpedit -Category (S 'WAR_Cat_Resilience') -Tag 'resilience-nav'
+        Save-PolicyDialog -Main $main -PolicyName (S 'WAR_Resilience') -FileName 'gpedit-resilience.png' -DialogWidth 1120
+    }
+    catch { Write-Host "gpedit-resilience failed: $_"; Save-FullScreen 'gpedit-resilience-error'; Write-TopWindows 'resilience' }
+
+    try {
         $main = Open-Gpedit -Category (S 'WAR_Cat_Cleanup') -Tag 'cleanup-nav'
         Save-PolicyDialog -Main $main -PolicyName (S 'WAR_Cleanmgr') -FileName 'gpedit-cleanmgr.png' -DialogWidth 1180
     }
@@ -621,46 +653,34 @@ function Invoke-GpeditCaptures {
 # ======================================================================================================
 #  Captures: Task Scheduler and Registry Editor
 # ======================================================================================================
-function Invoke-TaskSchedulerCapture {
-    Write-Step 'Task Scheduler'
+function Invoke-ServicesCapture {
+    Write-Step 'Windows Services (services.msc)'
     Stop-Apps
-    Start-Process mmc.exe -ArgumentList 'taskschd.msc'
-    $main = Wait-TopWindow -Name 'Task Scheduler' -TimeoutSec 90
+    Start-Process mmc.exe -ArgumentList 'services.msc'
+    $main = Wait-TopWindow -Name 'Services' -TimeoutSec 90
     $hwnd = [IntPtr]$main.Current.NativeWindowHandle
     $box = Get-MainBox
     Set-WindowBox -Hwnd $hwnd -X $box[0] -Y $box[1] -W $box[2] -H $box[3]
     try {
-        $tree = Wait-Element -Parent $main -ControlType $CT::Tree -TimeoutSec 30
-        Set-PaneWidth -Element $tree -Width 260
-        try { $tree.SetFocus() } catch { }
-        Send-Keys -Hwnd $hwnd -Keys '{HOME}' -WaitMs 1000
-        Send-Keys -Hwnd $hwnd -Keys '{RIGHT}' -WaitMs 1500
-        Send-Keys -Hwnd $hwnd -Keys '{DOWN}' -WaitMs 3000
-        Send-Keys -Hwnd $hwnd -Keys '{RIGHT}' -WaitMs 3000
-        Send-Keys -Hwnd $hwnd -Keys 'WinAutoRepair' -WaitMs 5000
-        Save-FullScreen 'taskschd-nav'
-        Write-UiaTree -Element $main -Path (Join-Path $DebugDir 'taskschd-nav.uia.txt') -MaxDepth 16
+        Start-Sleep -Seconds 3
+        $list = Wait-Element -Parent $main -ClassName 'SysListView32' -TimeoutSec 30
         try {
-            $lv = Wait-Element -Parent $main -ClassName 'WindowsForms10.SysListView32.app.0.2c44b1e_r29_ad2' -TimeoutSec 5
+            $item = Wait-Element -Parent $list -Name 'WinAutoRepair Maintenance Agent' -ControlType $CT::ListItem -TimeoutSec 20
+            $scroll = Get-Pattern $item ([System.Windows.Automation.ScrollItemPattern]::Pattern)
+            if ($scroll) { try { $scroll.ScrollIntoView() } catch { } }
+            $sel = Get-Pattern $item ([System.Windows.Automation.SelectionItemPattern]::Pattern)
+            if ($sel) { $sel.Select() } else { Invoke-Click $item }
         }
-        catch { $lv = $null; foreach ($e in $main.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) { if ($e.Current.ClassName -like 'WindowsForms10.SysListView32*') { $lv = $e; break } } }
-        if ($lv) { Set-ListColumnsAuto -List $lv -Columns 2 }
-        $tabs = $null
-        foreach ($e in $main.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) { if ($e.Current.ClassName -like 'WindowsForms10.SysTabControl32*') { $tabs = $e; break } }
-        if ($tabs) {
-            $b = $tabs.Current.BoundingRectangle
-            Write-Host "Tab control rect: $b"
-            [void][WarNative]::Focus($hwnd)
-            [void][WarNative]::SetCursorPos([int]$b.Left + 80, [int]$b.Top + 11)
-            Start-Sleep -Milliseconds 200
-            [WarNative]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero); [WarNative]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
-            Start-Sleep -Seconds 2
+        catch {
+            Invoke-Click $list
+            Send-Keys -Hwnd $hwnd -Keys 'WinAutoRepair' -WaitMs 2000
         }
-        Write-UiaTree -Element $main -Path (Join-Path $DebugDir 'taskschd.uia.txt') -MaxDepth 14
+        Set-ListColumnsAuto -List $list -Columns 5
+        Start-Sleep -Seconds 2
         Move-MouseAway
-        Save-Window -Hwnd $hwnd -Name 'taskschd.png'
+        Save-Window -Hwnd $hwnd -Name 'services-msi.png'
     }
-    catch { Write-Host "taskschd failed: $_"; Save-FullScreen 'taskschd-error'; Write-UiaTree -Element $main -Path (Join-Path $DebugDir 'taskschd.uia.txt') }
+    catch { Write-Host "services.msc failed: $_"; Save-FullScreen 'services-error'; Write-UiaTree -Element $main -Path (Join-Path $DebugDir 'services.uia.txt') }
     Stop-Apps
 }
 
@@ -717,8 +737,8 @@ function Set-ConsoleLook {
 }
 
 function Start-ConsoleCommand {
-    param([string]$Arguments, [string]$DoneFile, [int]$Cols = 150, [int]$Rows = 46)
-    $engine = 'C:\Program Files\WinAutoRepair\WinAutoRepair.ps1'
+    param([string]$Arguments, [string]$DoneFile, [int]$Cols = 140, [int]$Rows = 38)
+    $engine = 'C:\Program Files\WinAutoRepair\WinAutoRepair.exe'
     $launcher = Join-Path $env:TEMP ("war-console-{0}.ps1" -f ([guid]::NewGuid().ToString('N').Substring(0, 8)))
     $content = @"
 `$Host.UI.RawUI.WindowTitle = 'Administrator: Windows PowerShell'
@@ -732,7 +752,7 @@ Clear-Host
 Set-Location C:\
 Write-Host -NoNewline 'PS C:\> '
 Write-Host "& '$engine' $Arguments"
-& '$engine' $Arguments
+& '$engine' $($Arguments -split ' ')
 Set-Content -Path '$DoneFile' -Value `$LASTEXITCODE
 "@
     [IO.File]::WriteAllText($launcher, $content, (New-Object Text.UTF8Encoding($true)))
@@ -754,15 +774,15 @@ function Wait-File {
 }
 
 function Invoke-ConsoleCaptures {
-    Write-Step 'PowerShell console: -Mode Run -Force (real DISM / SFC / cleanmgr)'
+    Write-Step 'PowerShell console: WinAutoRepair.exe run --force (real Cleanmgr / DISM / SFC)'
     Set-ConsoleLook
     $done = Join-Path $env:TEMP 'war-run.done'
     Remove-Item $done -ErrorAction SilentlyContinue
-    $p = Start-ConsoleCommand -Arguments '-Mode Run -Force' -DoneFile $done -Cols 150 -Rows 46
+    $p = Start-ConsoleCommand -Arguments 'run --force' -DoneFile $done -Cols 140 -Rows 34
     Write-Host ("Console pid {0} hwnd {1}" -f $p.Id, $p.MainWindowHandle)
     if ($p.MainWindowHandle -ne [IntPtr]::Zero) { [void][WarNative]::SetWindowPos($p.MainWindowHandle, [IntPtr]::Zero, 20, 20, 0, 0, 0x0001 -bor 0x0040) }
     Save-FullScreen 'console-start'
-    if (-not (Wait-File -Path $done -TimeoutMin 110)) { Write-Host 'Maintenance did not finish in time.' }
+    if (-not (Wait-File -Path $done -TimeoutMin 40)) { Write-Host 'Maintenance did not finish in time.' }
     else { Write-Host ("Maintenance exit code: {0}" -f (Get-Content $done)) }
     Start-Sleep -Seconds 2
     $p.Refresh()
@@ -770,10 +790,10 @@ function Invoke-ConsoleCaptures {
     try { $p.Kill() } catch { }
     Start-Sleep -Seconds 1
 
-    Write-Step 'PowerShell console: -Mode Status'
+    Write-Step 'PowerShell console: WinAutoRepair.exe status'
     $done2 = Join-Path $env:TEMP 'war-status.done'
     Remove-Item $done2 -ErrorAction SilentlyContinue
-    $p2 = Start-ConsoleCommand -Arguments '-Mode Status' -DoneFile $done2 -Cols 130 -Rows 30
+    $p2 = Start-ConsoleCommand -Arguments 'status' -DoneFile $done2 -Cols 120 -Rows 28
     if ($p2.MainWindowHandle -ne [IntPtr]::Zero) { [void][WarNative]::SetWindowPos($p2.MainWindowHandle, [IntPtr]::Zero, 20, 20, 0, 0, 0x0001 -bor 0x0040) }
     $null = Wait-File -Path $done2 -TimeoutMin 3
     Start-Sleep -Seconds 2
@@ -788,13 +808,13 @@ function Copy-Logs {
     Copy-Item 'C:\ProgramData\Microsoft\IntuneManagementExtension\Logs\WinAutoRepair*' $logDir -Force -ErrorAction SilentlyContinue
     try { Get-EventLog -LogName Application -Source WinAutoRepair -Newest 30 -ErrorAction Stop | Format-List TimeGenerated, EntryType, EventID, Message | Out-String -Width 300 | Set-Content (Join-Path $logDir 'EventLog.txt') -Encoding UTF8 } catch { }
     & reg.exe query 'HKLM\SOFTWARE\WinAutoRepair' /s | Out-File (Join-Path $logDir 'state-registry.txt') -Encoding utf8
-    Get-ScheduledTask -TaskPath '\WinAutoRepair\' -ErrorAction SilentlyContinue | ForEach-Object { Export-ScheduledTask -TaskName $_.TaskName -TaskPath $_.TaskPath | Set-Content (Join-Path $logDir ($_.TaskName + '.xml')) -Encoding Unicode }
+    & sc.exe qc WinAutoRepair | Out-File (Join-Path $logDir 'service-qc.txt') -Encoding utf8
 }
 
 # ======================================================================================================
 #  Main
 # ======================================================================================================
-$script:DismMode = 3   # RestoreHealth
+$script:DismMode = if ($Part -eq 'Console') { 1 } else { 3 } # CheckHealth for fast real console run; RestoreHealth in GPO dialog
 Write-Step "Part: $Part | Repo: $RepoRoot | Out: $OutDir"
 Set-ScreenResolution -W $Width -H $Height
 Save-FullScreen 'desktop-initial'
@@ -808,7 +828,7 @@ if ($Part -in @('All', 'Ui')) {
 }
 Install-Engine
 if ($Part -in @('All', 'Ui')) {
-    try { Invoke-TaskSchedulerCapture } catch { Write-Host "taskschd capture failed: $_" }
+    try { Invoke-ServicesCapture } catch { Write-Host "services capture failed: $_" }
     try { Invoke-RegeditCapture } catch { Write-Host "regedit capture failed: $_" }
 }
 if ($Part -in @('All', 'Console')) {
