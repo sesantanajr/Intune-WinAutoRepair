@@ -49,6 +49,40 @@ namespace WinAutoRepair.Core
         public string LogDirectory { get; set; }
         public string MainLogFile { get; set; }
         public string SummaryJsonFile { get; set; }
+
+        // Autoatualização do agente (v2.1)
+        public bool SelfUpdateEnabled { get; set; }
+        public string SelfUpdateMode { get; set; } = "-";
+        public string SelfUpdateSource { get; set; } = "-";
+        public string SelfUpdateSchedule { get; set; } = "-";
+        public string SelfUpdateNextCheck { get; set; } = "-";
+        public string SelfUpdateLastCheck { get; set; } = "-";
+        public string SelfUpdateLastResult { get; set; } = "-";
+        public string SelfUpdateLastDetail { get; set; } = "-";
+        public string SelfUpdateAvailableVersion { get; set; } = "-";
+        public string SelfUpdateInProgress { get; set; } = "-";
+        public string SelfUpdateDeferredReason { get; set; } = "-";
+    }
+
+    /// <summary>
+    /// Regras de energia compartilhadas pela manutenção e pela autoatualização.
+    /// Retorna null quando liberado ou um motivo ESTÁVEL (sem percentuais variáveis, para não poluir o log a cada 30s).
+    /// </summary>
+    public static class PowerGate
+    {
+        public static string Evaluate(SafeguardsPolicy safeguards, PowerSnapshot power)
+        {
+            if (safeguards == null || power == null || !power.HasBattery || power.OnAcPower)
+                return null;
+
+            if (safeguards.RequireAcPower)
+                return "dispositivo na bateria e a política exige tomada (AC) — aguardando conexão do carregador";
+            if (safeguards.PauseOnBatterySaver && power.BatterySaverOn)
+                return "economia de bateria ativa no Windows — aguardando desativação ou conexão à tomada";
+            if (safeguards.MinBatteryPercent > 0 && power.BatteryPercent < safeguards.MinBatteryPercent)
+                return $"carga da bateria abaixo do mínimo de {safeguards.MinBatteryPercent}% — aguardando recarga ou tomada";
+            return null;
+        }
     }
 
     public sealed class MaintenanceOrchestrator
@@ -320,22 +354,15 @@ namespace WinAutoRepair.Core
 
         private int ExecuteCycleCore(EffectivePolicy policy, PendingCyclePlan plan, CancellationToken serviceShutdownCt)
         {
-            // Pré-verificação de energia (AC / Bateria)
+            // Pré-verificação de energia (AC / Bateria / Economia de bateria)
             if (!plan.BypassSafeguards)
             {
                 PowerSnapshot power = _inspector.GetPowerStatus();
-                if (power.HasBattery && !power.OnAcPower)
+                string powerBlock = PowerGate.Evaluate(policy.Safeguards, power);
+                if (powerBlock != null)
                 {
-                    if (policy.Safeguards.RequireAcPower)
-                    {
-                        RecordDeferral($"dispositivo operando na bateria ({power.BatteryPercent}%) — aguardando conexão à tomada AC", logWarning: true);
-                        return 0;
-                    }
-                    if (power.BatteryPercent < policy.Safeguards.MinBatteryPercent)
-                    {
-                        RecordDeferral($"carga de bateria insuficiente ({power.BatteryPercent}%, mínimo {policy.Safeguards.MinBatteryPercent}%)", logWarning: true);
-                        return 0;
-                    }
+                    RecordDeferral(powerBlock, logWarning: true, detail: $"bateria em {power.BatteryPercent}%");
+                    return 0;
                 }
             }
 
@@ -701,7 +728,7 @@ namespace WinAutoRepair.Core
             return remaining <= TimeSpan.Zero;
         }
 
-        private void RecordDeferral(string reason, bool logWarning)
+        private void RecordDeferral(string reason, bool logWarning, string detail = null)
         {
             string prev = _state.GetString("LastDeferredReason", "");
             string stamped = $"{_inspector.LocalNow:yyyy-MM-dd HH:mm} - {reason}";
@@ -710,7 +737,8 @@ namespace WinAutoRepair.Core
             // Evita spam no log principal a cada batimento de 30s quando a razão permanece idêntica
             if (!prev.EndsWith(reason, StringComparison.Ordinal))
             {
-                _log.Write("Safeguards", $"Manutenção adiada: {reason}. O serviço iniciará automaticamente assim que a condição for atendida.", logWarning ? WarLogSeverity.Warning : WarLogSeverity.Info);
+                string extra = string.IsNullOrEmpty(detail) ? "" : $" ({detail})";
+                _log.Write("Safeguards", $"Manutenção adiada: {reason}{extra}. O serviço iniciará automaticamente assim que a condição for atendida.", logWarning ? WarLogSeverity.Warning : WarLogSeverity.Info);
                 if (logWarning)
                     _log.WriteEvent(1003, $"WinAutoRepair: manutenção adiada — {reason}.", EventLogEntryType.Warning);
             }
@@ -809,6 +837,9 @@ namespace WinAutoRepair.Core
             DateTime? nextLocal = policy.Agent.Enabled
                 ? ScheduleCalculator.GetNextOccurrence(policy.Schedule, _inspector.LocalNow)
                 : null;
+            // Exibe o horário real (com a dispersão determinística deste dispositivo), não só o nominal
+            if (nextLocal.HasValue)
+                nextLocal = nextLocal.Value.AddMinutes(ScheduleCalculator.GetDeterministicJitterMinutes(_inspector.MachineName, nextLocal.Value, policy.Schedule.RandomJitterMinutes));
 
             long freed = _state.GetLong("LastRunFreedBytes", 0);
             string svcStatus = QueryWindowsServiceStatus();
@@ -844,7 +875,7 @@ namespace WinAutoRepair.Core
             };
         }
 
-        private static bool IsGlobalExecutionMutexHeldByAnotherProcess()
+        public static bool IsGlobalExecutionMutexHeldByAnotherProcess()
         {
             if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
                 return false;

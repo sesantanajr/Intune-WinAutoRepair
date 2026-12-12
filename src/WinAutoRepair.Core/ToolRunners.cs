@@ -18,6 +18,7 @@ namespace WinAutoRepair.Core
         public bool HasBattery { get; set; }
         public bool OnAcPower { get; set; } = true;
         public int BatteryPercent { get; set; } = 100;
+        public bool BatterySaverOn { get; set; }
     }
 
     public sealed class ProcessRunResult
@@ -122,6 +123,8 @@ namespace WinAutoRepair.Core
                         snap.OnAcPower = sps.ACLineStatus != 0; // 1=Online, 255=Unknown->assume AC
                         snap.BatteryPercent = sps.BatteryLifePercent <= 100 ? sps.BatteryLifePercent : 100;
                     }
+                    // SystemStatusFlag: 1 = Economia de bateria (Battery Saver / Energy Saver) ativa
+                    snap.BatterySaverOn = sps.SystemStatusFlag == 1;
                 }
             }
             catch { }
@@ -133,7 +136,13 @@ namespace WinAutoRepair.Core
             if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
                 return false;
 
-            // Verifica políticas de custo de mídia e conexões WWAN/celular ativas de forma leve e sem COM bloqueante
+            // 1) Custo da conexão segundo o Windows (Network List Manager): cobre Wi-Fi/Ethernet marcados como
+            //    "conexão limitada", hotspot do celular, roaming e limite de dados — o mesmo sinal usado pelo Windows Update.
+            bool? nlm = NetworkCostProbe.IsMetered();
+            if (nlm.HasValue)
+                return nlm.Value;
+
+            // 2) Fallback: interfaces WWAN (banda larga móvel) ativas
             try
             {
                 foreach (var ni in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
@@ -204,6 +213,57 @@ namespace WinAutoRepair.Core
             catch
             {
                 return true;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Consulta INetworkCostManager (netprofm) para obter o custo agregado da conectividade da máquina.
+    /// Retorna null quando a API não está disponível (Server Core sem NLM, contexto restrito etc.).
+    /// </summary>
+    internal static class NetworkCostProbe
+    {
+        private const uint NLM_CONNECTION_COST_FIXED = 0x2;
+        private const uint NLM_CONNECTION_COST_VARIABLE = 0x4;
+        private const uint NLM_CONNECTION_COST_OVERDATALIMIT = 0x10000;
+        private const uint NLM_CONNECTION_COST_ROAMING = 0x40000;
+
+        [ComImport]
+        [Guid("DCB00008-570F-4A9B-8D69-199FDBA5723B")]
+        [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface INetworkCostManager
+        {
+            [PreserveSig]
+            int GetCost(out uint pCost, IntPtr pDestIPAddr);
+        }
+
+        public static bool? IsMetered()
+        {
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                return null;
+
+            object instance = null;
+            try
+            {
+                Type t = Type.GetTypeFromCLSID(new Guid("DCB00C01-570F-4A9B-8D69-199FDBA5723B"), throwOnError: false);
+                if (t == null) return null;
+                instance = Activator.CreateInstance(t);
+                if (!(instance is INetworkCostManager mgr)) return null;
+                if (mgr.GetCost(out uint cost, IntPtr.Zero) != 0) return null;
+                const uint meteredMask = NLM_CONNECTION_COST_FIXED | NLM_CONNECTION_COST_VARIABLE |
+                                         NLM_CONNECTION_COST_OVERDATALIMIT | NLM_CONNECTION_COST_ROAMING;
+                return (cost & meteredMask) != 0;
+            }
+            catch
+            {
+                return null;
+            }
+            finally
+            {
+                if (instance != null && Marshal.IsComObject(instance))
+                {
+                    try { Marshal.ReleaseComObject(instance); } catch { }
+                }
             }
         }
     }

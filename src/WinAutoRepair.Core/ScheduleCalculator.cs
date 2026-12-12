@@ -8,6 +8,7 @@ namespace WinAutoRepair.Core
     public static class ScheduleCalculator
     {
         private static readonly DateTime BiweeklyEpochMonday = new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Unspecified);
+        private static readonly DateTime IntervalEpoch = new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Unspecified);
 
         private static readonly IReadOnlyDictionary<DayOfWeek, string> PtWeekdayAbbrev = new Dictionary<DayOfWeek, string>
         {
@@ -73,7 +74,8 @@ namespace WinAutoRepair.Core
                     {
                         DateTime month = firstOfMonth.AddMonths(-m);
                         int daysInMonth = DateTime.DaysInMonth(month.Year, month.Month);
-                        int day = schedule.DayOfMonth >= 29 ? daysInMonth : Math.Min(schedule.DayOfMonth, daysInMonth);
+                        // v2.1: dia exato; quando o mês é mais curto (ex.: 31 em abril, 30 em fevereiro), usa o último dia do mês.
+                        int day = Math.Min(Math.Max(1, schedule.DayOfMonth), daysInMonth);
                         DateTime candidate = month.AddDays(day - 1).Add(time);
                         if (candidate <= nowLocal) return candidate;
                     }
@@ -98,6 +100,16 @@ namespace WinAutoRepair.Core
                     return null;
                 }
 
+                case ScheduleFrequency.Interval:
+                {
+                    // A cada N horas, ancorado em 01/01/2024 no horário Hour:Minute (ancoragem determinística e estável)
+                    int hours = Math.Max(1, Math.Min(168, schedule.IntervalHours));
+                    DateTime anchor = IntervalEpoch.Add(time);
+                    if (nowLocal < anchor) return null;
+                    long steps = (long)Math.Floor((nowLocal - anchor).TotalHours / hours);
+                    return anchor.AddHours(steps * (double)hours);
+                }
+
                 default:
                     return null;
             }
@@ -105,6 +117,13 @@ namespace WinAutoRepair.Core
 
         public static DateTime? GetNextOccurrence(SchedulePolicy schedule, DateTime nowLocal)
         {
+            if (schedule.Frequency == ScheduleFrequency.Interval)
+            {
+                DateTime? last = GetLastOccurrence(schedule, nowLocal);
+                int hours = Math.Max(1, Math.Min(168, schedule.IntervalHours));
+                return last.HasValue ? last.Value.AddHours(hours) : IntervalEpoch.Add(new TimeSpan(schedule.Hour, schedule.Minute, 0));
+            }
+
             for (int i = 0; i <= 400; i++)
             {
                 DateTime probe = nowLocal.Date.AddDays(i).AddHours(23).AddMinutes(59).AddSeconds(59);
@@ -155,12 +174,15 @@ namespace WinAutoRepair.Core
                     break;
                 case ScheduleFrequency.MonthlyDay:
                     baseText = schedule.DayOfMonth >= 29
-                        ? $"Mensal (último dia) às {time}"
+                        ? $"Mensal (dia {schedule.DayOfMonth} ou último dia do mês) às {time}"
                         : $"Mensal (dia {schedule.DayOfMonth}) às {time}";
                     break;
                 case ScheduleFrequency.MonthlyNthWeekday:
                     string ord = schedule.MonthlyWeekOrdinal == 5 ? "Última" : $"{schedule.MonthlyWeekOrdinal}ª";
                     baseText = $"Mensal ({ord} ocorrência: {daysText}) às {time}";
+                    break;
+                case ScheduleFrequency.Interval:
+                    baseText = $"A cada {schedule.IntervalHours} h (âncora {time})";
                     break;
                 default:
                     baseText = $"Semanal ({daysText}) às {time}";

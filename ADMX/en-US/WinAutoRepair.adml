@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  WinAutoRepair.adml (en-US, v2.0)
+  WinAutoRepair.adml (en-US, v2.1)
   Intune-WinAutoRepair - https://github.com/sesantanajr/Intune-WinAutoRepair
   Upload this file alongside ADMX\WinAutoRepair.admx in Microsoft Intune (Devices > Configuration > Import ADMX),
   or copy it to C:\Windows\PolicyDefinitions\en-US (or the SYSVOL Central Store) for Group Policy.
 -->
-<policyDefinitionResources xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" revision="2.0" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+<policyDefinitionResources xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" revision="2.1" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
   <displayName>WinAutoRepair - Automated Windows Maintenance and Repair</displayName>
   <description>Enterprise machine policies (SYSTEM) for the native WinAutoRepair Windows Service (MSI): resilient scheduling of DISM, SFC and silent Disk Cleanup (cleanmgr), with CMTrace logs in the Microsoft Intune logs folder.</description>
   <resources>
@@ -69,17 +69,18 @@ Supported frequencies:
 - Daily: every day at the configured time.
 - Weekly (default): on the checked weekdays (for example Monday, Wednesday and Friday at 02:00). Defaults to Wednesday if no weekday is checked.
 - Biweekly: every 2 weeks on the checked weekdays.
-- Monthly (fixed day): on the given day of the month. Values 29 to 31 automatically clamp to the last day of every month (including February).
+- Monthly (fixed day): on the exact day of the month. When a month is shorter (for example day 31 in April or day 30 in February), it runs on that month's last day.
 - Monthly (Nth weekday): for example "3rd Wednesday of the month" (ideal for running one week after Microsoft Patch Tuesday). Uses the checked weekdays and selected ordinal.
+- Every N hours (new in 2.1): runs every N hours (1-168) anchored at the configured hour:minute (for example every 6 hours from 00:30 = 00:30, 06:30, 12:30 and 18:30).
 
-Random dispersion (Jitter): spreads start times deterministically per device between 0 and N minutes to prevent simultaneous network/WSUS and storage spikes across large fleets.
+Random dispersion (Jitter): spreads start times deterministically per device between 0 and N minutes to prevent simultaneous network/WSUS and storage spikes across large fleets. "WinAutoRepair.exe status" shows the exact time for each device.
 
 Disabled or Not configured: Weekly, Wednesday at 02:00, 30-minute random jitter.
 Registry: HKLM\Software\Policies\WinAutoRepair\Schedule.</string>
       <string id="Freq_Daily">Daily</string>
       <string id="Freq_Weekly">Weekly (checked weekdays below)</string>
       <string id="Freq_Biweekly">Biweekly (every 2 weeks on checked weekdays)</string>
-      <string id="Freq_MonthlyDay">Monthly on day of month (29-31 = last day)</string>
+      <string id="Freq_MonthlyDay">Monthly on day of month (shorter months = last day)</string>
       <string id="Freq_MonthlyNthWeekday">Monthly on Nth weekday (e.g. 3rd Wednesday)</string>
       <string id="Ordinal_First">1st occurrence of the month</string>
       <string id="Ordinal_Second">2nd occurrence of the month</string>
@@ -115,19 +116,22 @@ Registry: HKLM\Software\Policies\WinAutoRepair\Resilience.</string>
 
       <!-- 04 - Safeguards -->
       <string id="WAR_Safeguards">Power, metered network, disk space and CPU priority safeguards</string>
-      <string id="WAR_Safeguards_Help">Controls pre-flight checks evaluated before starting repair to protect laptops, cellular connections and user productivity.
+      <string id="WAR_Safeguards_Help">Controls pre-flight checks evaluated before starting maintenance to protect laptops, cellular connections and user productivity.
 
-Require AC power: on battery-powered devices, waits until AC power is connected. The service listens to hardware power events in real time and starts automatically as soon as the charger is plugged in.
+Power (changed in 2.1): when this policy is Not configured, WinAutoRepair runs on AC power AND on battery, waiting only while the battery is below 20%. Earlier versions required AC power by default.
+- Require AC power: on battery-equipped devices, always waits for the charger. The service listens to hardware power events and starts as soon as the charger is plugged in.
+- Minimum battery charge (%): applies whenever the device is running on battery (0 = no minimum).
+- Pause while Battery Saver is on: respects Windows Battery Saver / Energy Saver.
 
-Skip online DISM download on metered networks (4G/5G/Hotspot): defers online DISM /RestoreHealth downloads when Windows reports a metered connection (unless a local /Source with /LimitAccess is configured).
+Defer online DISM downloads on metered networks: when Windows reports a metered connection (Wi-Fi or Ethernet set as metered, phone hotspot, cellular, roaming or over the data limit - the same signal used by Windows Update), runs DISM /ScanHealth instead of downloading repair files, unless a local /Source with /LimitAccess is configured.
 
-Minimum free space (GB): required on the system drive before DISM/SFC. With the default "Cleanup -> DISM -> SFC" strategy, Disk Cleanup runs BEFORE this check to recover free space automatically.
+Minimum free space (GB): required on the system drive before DISM/SFC. With the default "Cleanup -&gt; DISM -&gt; SFC" strategy, Disk Cleanup runs BEFORE this check to recover free space automatically.
 
 Defer DISM/SFC if a restart is pending: prevents CBS servicing conflicts (0x800f082f) when updates are awaiting restart, automatically running repair right after the next boot.
 
 Process CPU priority: "Below Normal" (default) keeps the desktop responsive even while maintenance runs in the background.
 
-Disabled or Not configured: require AC power (40% min battery if allowed), protect metered networks, 2 GB free space, defer on pending restart, Below Normal priority and 240-minute global timeout.
+Disabled or Not configured: runs on AC or battery (waits below 20% battery, ignores Battery Saver), protects metered networks, 2 GB free space, defers repair on pending restart, Below Normal priority and 240-minute global timeout.
 Registry: HKLM\Software\Policies\WinAutoRepair\Safeguards.</string>
       <string id="Priority_BelowNormal">Below Normal (recommended - zero user impact)</string>
       <string id="Priority_Idle">Idle / Low (minimum CPU usage)</string>
@@ -251,6 +255,60 @@ Registry: HKLM\Software\Policies\WinAutoRepair\Reboot.</string>
       <string id="Reboot_Never">Never restart (log only)</string>
       <string id="Reboot_NoUser">Restart only if no user is signed in</string>
       <string id="Reboot_Countdown">Restart with warning countdown</string>
+
+      <!-- 08 - Agent Self-Update (v2.1) -->
+      <string id="SUPPORTED_WAR_v21">WinAutoRepair 2.1 or later on Windows 10, Windows 11 and Windows Server 2016 or later</string>
+      <string id="WAR_Cat_SelfUpdate">08 - Agent Self-Update (MSI)</string>
+      <string id="Freq_Interval">Every N hours (interval)</string>
+      <string id="WAR_SelfUpdate">Agent self-update (WinAutoRepair.msi)</string>
+      <string id="WAR_SelfUpdate_Help">Lets the WinAutoRepair service keep itself up to date by installing newer versions of WinAutoRepair.msi on its own schedule - no new Intune app upload or GPO change needed.
+
+How it works: at each scheduled check (policy "Self-update schedule") the service (SYSTEM) resolves the package from the selected source, downloads it to %ProgramData%\WinAutoRepair\Updates (folder restricted to SYSTEM and Administrators), validates it and runs msiexec /i /qn /norestart. Windows Installer stops the service, performs a transactional MajorUpgrade (state, history and policies are preserved) and starts the new version, which confirms the result. A running maintenance cycle is never interrupted: the update waits for it to finish.
+
+Mode:
+- Download, validate and install (recommended).
+- Check and report only: downloads and validates the package, writes the available version to the log, to event 1030 and to "WinAutoRepair.exe status", but does not install it.
+
+Source type and Source:
+- GitHub Releases (default): leave Source blank for the official repository or type owner/repo. Uses the WinAutoRepair.msi and SHA256SUMS.txt release assets. Channel selects stable releases only or also pre-releases.
+- HTTPS URL: a direct link to WinAutoRepair.msi (a SHA256SUMS.txt or WinAutoRepair.msi.sha256 file next to it is used when present) or a JSON manifest: {"version":"2.1.1","url":"https://contoso.blob.core.windows.net/war/WinAutoRepair.msi","sha256":"&lt;64 hex&gt;"}. Only https:// is accepted.
+- File share: UNC path to the .msi or to the folder that contains it (\\server\share\WinAutoRepair). The service reads it as the computer account (DOMAIN\COMPUTER$): grant Read to "Domain Computers".
+
+Integrity (always enforced): the package is installed only if (a) its SHA-256 matches this policy, the release SHA256SUMS.txt, the .sha256 file or the manifest, or (b) it carries a valid Authenticode signature. "Require Authenticode signature" makes (b) mandatory and "Signer certificate thumbprint" pins the publisher. The MSI UpgradeCode must belong to WinAutoRepair and its ProductVersion must be newer than the installed one (downgrades are blocked by the MSI).
+
+Pin version: type a version (for example 2.1.0) to install exactly that release - ideal for pilot/broad rings. Leave blank to follow the latest release.
+
+Proxy: blank uses the machine proxy; type http://proxy.contoso.com:8080 to force one.
+
+Respect power safeguards: applies the battery rules of policy 04. Defer on metered networks: waits for a non-metered connection. Catch up if missed: checks at the next boot/wake when the device was off at the scheduled time.
+
+Failures: network errors are retried up to 2 times, 60 minutes apart. A version that fails to install twice is skipped until a newer one is published ("WinAutoRepair.exe update --now" forces it). Events: 1030 update available, 1031 updated, 1032 installing, 1033 failed, 1034 package rejected. msiexec log: WinAutoRepair-SelfUpdate-msiexec.log in the log folder.
+
+Intune: when WinAutoRepair is a required Win32 app, use the version-based detection script (Intune\Win32App\Detect-WinAutoRepair.ps1) instead of the MSI product code, so Intune does not try to reinstall the older package after a self-update.
+
+Disabled or Not configured: the agent never updates itself (updates only through Intune/GPO app deployment).
+Registry: HKLM\Software\Policies\WinAutoRepair\SelfUpdate.</string>
+      <string id="SU_Mode_Install">Download, validate and install automatically (recommended)</string>
+      <string id="SU_Mode_Notify">Check and report only (log + event 1030, no install)</string>
+      <string id="SU_Source_GitHub">GitHub Releases (official repository or owner/repo)</string>
+      <string id="SU_Source_Https">HTTPS URL (direct .msi or JSON manifest)</string>
+      <string id="SU_Source_Share">File share or local path (UNC)</string>
+      <string id="SU_Channel_Stable">Stable releases only</string>
+      <string id="SU_Channel_Prerelease">Stable and pre-releases</string>
+      <string id="WAR_SelfUpdateSchedule">Self-update schedule (frequency, days and time)</string>
+      <string id="WAR_SelfUpdateSchedule_Help">Defines when the agent checks for (and installs) new versions of WinAutoRepair.msi. Only used when the policy "Agent self-update" is Enabled.
+
+Uses the same frequencies as the maintenance schedule: Daily, Weekly on chosen weekdays, Biweekly, Monthly on a fixed day, Monthly on the Nth weekday (for example 2nd Tuesday) and Every N hours (1-168). Random jitter spreads the downloads per device (up to 240 minutes) to protect bandwidth and the update source.
+
+Examples:
+- Every Tuesday at 12:00 with 120-minute jitter (default).
+- Every 12 hours: frequency "Every N hours", interval 12, time 08:00 (08:00 and 20:00).
+- Monthly on the 2nd Wednesday at 10:00 (after Patch Tuesday).
+
+Changing the schedule never triggers an immediate retroactive check; the next occurrence is used. Use "WinAutoRepair.exe update --now" to update immediately.
+
+Disabled or Not configured: Weekly on Tuesday at 12:00, 120-minute jitter.
+Registry: HKLM\Software\Policies\WinAutoRepair\SelfUpdate\Schedule.</string>
     </stringTable>
 
     <presentationTable>
@@ -278,9 +336,10 @@ Registry: HKLM\Software\Policies\WinAutoRepair\Reboot.</string>
         <checkBox refId="Thursday" defaultChecked="false">Thursday</checkBox>
         <checkBox refId="Friday" defaultChecked="false">Friday</checkBox>
         <checkBox refId="Saturday" defaultChecked="false">Saturday</checkBox>
-        <decimalTextBox refId="DayOfMonth" defaultValue="15" spinStep="1">Day of month (Monthly fixed day; 29-31 = last day of month):</decimalTextBox>
+        <decimalTextBox refId="DayOfMonth" defaultValue="15" spinStep="1">Day of month (Monthly fixed day; shorter months use their last day):</decimalTextBox>
         <dropdownList refId="MonthlyWeekOrdinal" noSort="true" defaultItem="2">Monthly weekday ordinal (Monthly Nth weekday):</dropdownList>
         <decimalTextBox refId="RandomJitterMinutes" defaultValue="30" spinStep="5">Maximum random jitter (minutes, 0 = disabled):</decimalTextBox>
+        <decimalTextBox refId="IntervalHours" defaultValue="24" spinStep="1">Interval in hours (Every N hours frequency, 1-168):</decimalTextBox>
       </presentation>
 
       <presentation id="WAR_MaintenanceWindow">
@@ -299,9 +358,10 @@ Registry: HKLM\Software\Policies\WinAutoRepair\Reboot.</string>
       </presentation>
 
       <presentation id="WAR_Safeguards">
-        <checkBox refId="RequireAcPower" defaultChecked="true">Require AC power on battery-equipped devices</checkBox>
-        <decimalTextBox refId="MinBatteryPercent" defaultValue="40" spinStep="5">Minimum battery charge (%) when allowed on battery:</decimalTextBox>
-        <checkBox refId="SkipDismOnMeteredNetwork" defaultChecked="true">Defer online DISM downloads on metered networks (4G/5G/Hotspot)</checkBox>
+        <checkBox refId="RequireAcPower" defaultChecked="false">Require AC power on battery-equipped devices (always wait for the charger)</checkBox>
+        <decimalTextBox refId="MinBatteryPercent" defaultValue="20" spinStep="5">Minimum battery charge (%) while on battery (0 = no minimum):</decimalTextBox>
+        <checkBox refId="PauseOnBatterySaver" defaultChecked="false">Pause while Windows Battery Saver / Energy Saver is on</checkBox>
+        <checkBox refId="SkipDismOnMeteredNetwork" defaultChecked="true">Defer online DISM downloads on metered networks (metered Wi-Fi/Ethernet, hotspot, cellular)</checkBox>
         <decimalTextBox refId="MinFreeSpaceGB" defaultValue="2" spinStep="1">Minimum free space on system drive for DISM/SFC (GB, 0 = do not check):</decimalTextBox>
         <checkBox refId="DeferRepairIfRebootPending" defaultChecked="true">Defer DISM/SFC until right after next boot if a system restart is pending</checkBox>
         <dropdownList refId="ProcessPriority" noSort="true" defaultItem="0">CPU priority for maintenance processes:</dropdownList>
@@ -395,6 +455,48 @@ Registry: HKLM\Software\Policies\WinAutoRepair\Reboot.</string>
         <textBox refId="CustomMessage">
           <label>Custom warning message shown to users (optional):</label>
         </textBox>
+      </presentation>
+      <presentation id="WAR_SelfUpdate">
+        <dropdownList refId="Mode" noSort="true" defaultItem="0">Self-update mode:</dropdownList>
+        <dropdownList refId="SourceType" noSort="true" defaultItem="0">Source type:</dropdownList>
+        <textBox refId="Source">
+          <label>Source (blank = official GitHub; owner/repo; https://... .msi or .json; \\server\share\folder):</label>
+        </textBox>
+        <dropdownList refId="Channel" noSort="true" defaultItem="0">Channel (GitHub only):</dropdownList>
+        <textBox refId="TargetVersion">
+          <label>Pin to version (blank = latest, e.g. 2.1.0):</label>
+        </textBox>
+        <textBox refId="ExpectedSha256">
+          <label>Expected SHA-256 of the MSI (optional, 64 hex characters):</label>
+        </textBox>
+        <checkBox refId="RequireSignature" defaultChecked="false">Require a valid Authenticode signature</checkBox>
+        <textBox refId="SignerThumbprint">
+          <label>Signer certificate thumbprint (optional, SHA-1):</label>
+        </textBox>
+        <textBox refId="ProxyUrl">
+          <label>Proxy URL (blank = machine proxy, e.g. http://proxy:8080):</label>
+        </textBox>
+        <checkBox refId="RespectSafeguards" defaultChecked="true">Respect power safeguards from policy 04 (battery / AC)</checkBox>
+        <checkBox refId="DeferOnMeteredNetwork" defaultChecked="false">Defer on metered networks (cellular, hotspot, metered Wi-Fi)</checkBox>
+        <checkBox refId="CatchUpIfMissed" defaultChecked="true">Catch up at next boot/wake if the device was off at the scheduled time</checkBox>
+      </presentation>
+
+      <presentation id="WAR_SelfUpdateSchedule">
+        <dropdownList refId="Frequency" noSort="true" defaultItem="1">Execution frequency:</dropdownList>
+        <decimalTextBox refId="Hour" defaultValue="12" spinStep="1">Local hour (0-23):</decimalTextBox>
+        <decimalTextBox refId="Minute" defaultValue="0" spinStep="5">Minute (0-59):</decimalTextBox>
+        <text>Weekdays (for Weekly, Biweekly or Monthly Nth-weekday frequencies):</text>
+        <checkBox refId="Sunday" defaultChecked="false">Sunday</checkBox>
+        <checkBox refId="Monday" defaultChecked="false">Monday</checkBox>
+        <checkBox refId="Tuesday" defaultChecked="true">Tuesday</checkBox>
+        <checkBox refId="Wednesday" defaultChecked="false">Wednesday</checkBox>
+        <checkBox refId="Thursday" defaultChecked="false">Thursday</checkBox>
+        <checkBox refId="Friday" defaultChecked="false">Friday</checkBox>
+        <checkBox refId="Saturday" defaultChecked="false">Saturday</checkBox>
+        <decimalTextBox refId="DayOfMonth" defaultValue="1" spinStep="1">Day of month (Monthly fixed day; shorter months use their last day):</decimalTextBox>
+        <dropdownList refId="MonthlyWeekOrdinal" noSort="true" defaultItem="1">Monthly weekday ordinal (Monthly Nth weekday):</dropdownList>
+        <decimalTextBox refId="RandomJitterMinutes" defaultValue="120" spinStep="5">Maximum random jitter (minutes, 0 = disabled):</decimalTextBox>
+        <decimalTextBox refId="IntervalHours" defaultValue="24" spinStep="1">Interval in hours (Every N hours frequency, 1-168):</decimalTextBox>
       </presentation>
     </presentationTable>
   </resources>

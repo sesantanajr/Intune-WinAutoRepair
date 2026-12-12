@@ -86,6 +86,9 @@ Describe 'Pacote MSI e artefatos de release' {
         Test-Path -LiteralPath (Join-Path $DistDir 'WinAutoRepair-ADMX.zip') | Should -BeTrue
         Test-Path -LiteralPath (Join-Path $DistDir 'WinAutoRepair-IntuneScripts.zip') | Should -BeTrue
         Test-Path -LiteralPath (Join-Path $DistDir 'SHA256SUMS.txt') | Should -BeTrue
+        $manifest = Get-Content -LiteralPath (Join-Path $DistDir 'WinAutoRepair-update.json') -Raw | ConvertFrom-Json
+        $manifest.sha256 | Should -Be ((Get-FileHash -LiteralPath $MsiPath -Algorithm SHA256).Hash.ToLowerInvariant())
+        $manifest.url | Should -Match ('/releases/download/v' + [regex]::Escape($manifest.version) + '/WinAutoRepair.msi$')
     }
 
     It 'Instala silenciosamente via msiexec (/qn INSTALL_LOCAL_ADMX=1) e inicia o serviço SYSTEM' {
@@ -108,6 +111,10 @@ Describe 'Pacote MSI e artefatos de release' {
 
         $failureCfg = & sc.exe qfailure WinAutoRepair | Out-String
         $failureCfg | Should -Match 'RESTART'
+
+        # v2.1: início automático ATRASADO (não disputa o boot) e INSTALL_LOCAL_ADMX lembrado para upgrades
+        (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\WinAutoRepair').DelayedAutostart | Should -Be 1
+        (Get-ItemProperty -Path $StateKey).InstallLocalAdmx | Should -Be '1'
     }
 }
 
@@ -214,6 +221,55 @@ Describe 'Execução real no contexto SYSTEM via Serviço Windows' {
     }
 }
 
+Describe 'Autoatualização do agente (v2.1) com origem local/UNC' {
+    BeforeAll {
+        $UpdSrc = Join-Path $env:RUNNER_TEMP 'war-update-src'
+        $UpdBad = Join-Path $env:RUNNER_TEMP 'war-update-bad'
+        foreach ($d in @($UpdSrc, $UpdBad)) {
+            Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue
+            $null = New-Item -ItemType Directory -Path $d -Force
+            Copy-Item -LiteralPath $MsiPath -Destination $d
+        }
+        Copy-Item -LiteralPath (Join-Path $DistDir 'SHA256SUMS.txt') -Destination $UpdSrc
+        # Origem adulterada: hash publicado não confere com o pacote
+        Set-Content -LiteralPath (Join-Path $UpdBad 'SHA256SUMS.txt') -Value ('0' * 64 + '  WinAutoRepair.msi') -Encoding ascii
+        $InstalledVersion = (& $ExePath version | Out-String).Trim()
+    }
+
+    AfterAll {
+        Remove-Item -Path (Join-Path $PolicyKey 'SelfUpdate') -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    It 'Valida SHA-256, UpgradeCode e ProductVersion do MSI (msi.dll) e reconhece que já está atualizado' {
+        Set-Pol 'SelfUpdate' 'Enabled' 1
+        Set-Pol 'SelfUpdate' 'SourceType' 3
+        Set-Pol 'SelfUpdate' 'Source' $UpdSrc 'String'
+
+        $raw = & $ExePath update --check --json | Out-String
+        $code = $LASTEXITCODE
+        Write-Host "    [UPDATE] $raw"
+        $code | Should -Be 0
+        $obj = $raw | ConvertFrom-Json
+        $obj.outcome | Should -Be 'UpToDate'
+        $obj.availableVersion | Should -Be $InstalledVersion
+
+        $st = (& $ExePath status --json | Out-String) | ConvertFrom-Json
+        $st.selfUpdateEnabled | Should -BeTrue
+        $st.selfUpdateLastResult | Should -Be 'UpToDate'
+    }
+
+    It 'Rejeita um pacote cujo SHA-256 não confere e não inicia o msiexec' {
+        Set-Pol 'SelfUpdate' 'Source' $UpdBad 'String'
+        $raw = & $ExePath update --check --json | Out-String
+        $LASTEXITCODE | Should -Be 1
+        $obj = $raw | ConvertFrom-Json
+        $obj.outcome | Should -Be 'Failed'
+        $obj.detail | Should -Match 'SHA-256'
+        (Get-ChildItem -Path (Join-Path $env:ProgramData 'WinAutoRepair\Updates') -Filter '*.msi' -ErrorAction SilentlyContinue) | Should -BeNullOrEmpty
+        (Get-Service -Name 'WinAutoRepair').Status | Should -Be 'Running'
+    }
+}
+
 Describe 'CLI nativa, scripts do Intune e desinstalação MSI' {
     It 'Executa WinAutoRepair.exe status/policy em texto e JSON' {
         $txt = & $ExePath status | Out-String
@@ -248,13 +304,19 @@ Describe 'CLI nativa, scripts do Intune e desinstalação MSI' {
         $comp.LastRunHealthy | Should -BeTrue
     }
 
-    It 'Desinstala silenciosamente via msiexec (/x /qn) removendo serviço, binários e estado mas preservando logs do IME' {
-        $msiArgs = "/x `"$MsiPath`" /qn /norestart /l*v `"$MsiUninstallLog`""
-        $proc = Start-Process -FilePath 'msiexec.exe' -ArgumentList $msiArgs -Wait -PassThru
-        if ($proc.ExitCode -ne 0) {
-            Get-Content $MsiUninstallLog -Tail 80 | ForEach-Object { Write-Host "    [MSI-UNINSTALL] $_" }
+    It 'Desinstala silenciosamente pelo UpgradeCode (Uninstall-WinAutoRepair.ps1) removendo serviço, binários e estado mas preservando logs do IME' {
+        # Mesmo comando recomendado para o aplicativo Win32 no Intune: funciona mesmo após autoatualizações (ProductCode novo)
+        $uninstallLogDir = Join-Path $env:RUNNER_TEMP 'msi-uninstall'
+        $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'Intune\Win32App\Uninstall-WinAutoRepair.ps1') -LogDirectory $uninstallLogDir | Out-String
+        $code = $LASTEXITCODE
+        Write-Host "    [UNINSTALL] $out"
+        if ($code -ne 0) {
+            Get-ChildItem -Path $uninstallLogDir -Filter '*.log' -ErrorAction SilentlyContinue |
+                ForEach-Object { Get-Content $_.FullName -Tail 80 | ForEach-Object { Write-Host "    [MSI-UNINSTALL] $_" } }
         }
-        $proc.ExitCode | Should -Be 0
+        $code | Should -Be 0
+        $out | Should -Match 'msiexec /x \{'
+        Test-Path -LiteralPath (Join-Path $env:ProgramData 'WinAutoRepair') | Should -BeFalse
 
         Get-Service -Name 'WinAutoRepair' -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
         Test-Path -LiteralPath (Split-Path $ExePath) | Should -BeFalse

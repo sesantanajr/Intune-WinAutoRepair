@@ -22,7 +22,27 @@ namespace WinAutoRepair.Core
         Weekly = 2,
         Biweekly = 3,
         MonthlyDay = 4,
-        MonthlyNthWeekday = 5
+        MonthlyNthWeekday = 5,
+        Interval = 6
+    }
+
+    public enum SelfUpdateMode
+    {
+        DownloadAndInstall = 1,
+        NotifyOnly = 2
+    }
+
+    public enum SelfUpdateSourceType
+    {
+        GitHubReleases = 1,
+        HttpsUrl = 2,
+        FileShare = 3
+    }
+
+    public enum SelfUpdateChannel
+    {
+        Stable = 1,
+        Prerelease = 2
     }
 
     public enum RepairExecutionOrder
@@ -111,6 +131,12 @@ namespace WinAutoRepair.Core
         public int DayOfMonth { get; set; } = 15;
         public int MonthlyWeekOrdinal { get; set; } = 3; // 1..4, 5=Last
         public int RandomJitterMinutes { get; set; } = 30;
+        public int IntervalHours { get; set; } = 24; // somente Frequency = Interval (6)
+
+        public SchedulePolicy Clone()
+        {
+            return (SchedulePolicy)MemberwiseClone();
+        }
 
         public IReadOnlyList<DayOfWeek> GetActiveWeekdays()
         {
@@ -149,8 +175,10 @@ namespace WinAutoRepair.Core
     public sealed class SafeguardsPolicy
     {
         public bool Configured { get; set; }
-        public bool RequireAcPower { get; set; } = true;
-        public int MinBatteryPercent { get; set; } = 40;
+        // v2.1: sem configuração o agente NÃO exige tomada; apenas protege a bateria abaixo de 20%.
+        public bool RequireAcPower { get; set; }
+        public int MinBatteryPercent { get; set; } = 20; // 0 = sem mínimo
+        public bool PauseOnBatterySaver { get; set; }
         public bool SkipDismOnMeteredNetwork { get; set; } = true;
         public int MinFreeSpaceGB { get; set; } = 2;
         public bool DeferRepairIfRebootPending { get; set; } = true;
@@ -244,6 +272,43 @@ namespace WinAutoRepair.Core
         public string CustomMessage { get; set; } = string.Empty;
     }
 
+    public sealed class SelfUpdatePolicy
+    {
+        public bool Enabled { get; set; }
+        public SelfUpdateMode Mode { get; set; } = SelfUpdateMode.DownloadAndInstall;
+        public SelfUpdateSourceType SourceType { get; set; } = SelfUpdateSourceType.GitHubReleases;
+        public string Source { get; set; } = string.Empty;
+        public SelfUpdateChannel Channel { get; set; } = SelfUpdateChannel.Stable;
+        public string TargetVersion { get; set; } = string.Empty;
+        public string ExpectedSha256 { get; set; } = string.Empty;
+        public bool RequireSignature { get; set; }
+        public string SignerThumbprint { get; set; } = string.Empty;
+        public string ProxyUrl { get; set; } = string.Empty;
+        public bool RespectSafeguards { get; set; } = true;
+        public bool DeferOnMeteredNetwork { get; set; }
+        public bool CatchUpIfMissed { get; set; } = true;
+        public SchedulePolicy Schedule { get; set; } = SelfUpdateDefaults.CreateSchedule();
+    }
+
+    public static class SelfUpdateDefaults
+    {
+        public static SchedulePolicy CreateSchedule()
+        {
+            return new SchedulePolicy
+            {
+                Frequency = ScheduleFrequency.Weekly,
+                Hour = 12,
+                Minute = 0,
+                Wednesday = false,
+                Tuesday = true,
+                DayOfMonth = 1,
+                MonthlyWeekOrdinal = 2,
+                RandomJitterMinutes = 120,
+                IntervalHours = 24
+            };
+        }
+    }
+
     public sealed class EffectivePolicy
     {
         public AgentPolicy Agent { get; set; } = new AgentPolicy();
@@ -260,8 +325,14 @@ namespace WinAutoRepair.Core
         public ProfileCleanupPolicy ProfileCleanup { get; set; } = new ProfileCleanupPolicy();
         public LoggingPolicy Logging { get; set; } = new LoggingPolicy();
         public RebootPolicy Reboot { get; set; } = new RebootPolicy();
+        public SelfUpdatePolicy SelfUpdate { get; set; } = new SelfUpdatePolicy();
 
         public string GetScheduleFingerprint()
+        {
+            return ComputeScheduleFingerprint(Schedule);
+        }
+
+        public static string ComputeScheduleFingerprint(SchedulePolicy Schedule)
         {
             string days = string.Join(",", Schedule.GetActiveWeekdays().Select(d => ((int)d).ToString(CultureInfo.InvariantCulture)));
             string raw = string.Format(
@@ -274,6 +345,9 @@ namespace WinAutoRepair.Core
                 Schedule.DayOfMonth,
                 Schedule.MonthlyWeekOrdinal,
                 Schedule.RandomJitterMinutes);
+            // Mantém a impressão digital idêntica à v2.0 para frequências antigas (evita perder catch-up no upgrade)
+            if (Schedule.Frequency == ScheduleFrequency.Interval)
+                raw += "|" + Schedule.IntervalHours.ToString(CultureInfo.InvariantCulture);
             return ComputeSha256Hex(raw);
         }
 
@@ -347,6 +421,8 @@ namespace WinAutoRepair.Core
 
     public static class PolicyLoader
     {
+        public const string SelfUpdateScheduleKey = @"SelfUpdate\Schedule";
+
         public static readonly IReadOnlyList<PolicySchemaField> Schema = BuildSchema();
 
         private static IReadOnlyList<PolicySchemaField> BuildSchema()
@@ -363,7 +439,7 @@ namespace WinAutoRepair.Core
 
                 // 02 - Schedule & MaintenanceWindow
                 new PolicySchemaField("Schedule", "Configured", "Bool", false),
-                new PolicySchemaField("Schedule", "Frequency", "Int", 2, 1, 5),
+                new PolicySchemaField("Schedule", "Frequency", "Int", 2, 1, 6),
                 new PolicySchemaField("Schedule", "Hour", "Int", 2, 0, 23),
                 new PolicySchemaField("Schedule", "Minute", "Int", 0, 0, 59),
                 new PolicySchemaField("Schedule", "Sunday", "Bool", false),
@@ -376,6 +452,7 @@ namespace WinAutoRepair.Core
                 new PolicySchemaField("Schedule", "DayOfMonth", "Int", 15, 1, 31),
                 new PolicySchemaField("Schedule", "MonthlyWeekOrdinal", "Int", 3, 1, 5),
                 new PolicySchemaField("Schedule", "RandomJitterMinutes", "Int", 30, 0, 240),
+                new PolicySchemaField("Schedule", "IntervalHours", "Int", 24, 1, 168),
 
                 new PolicySchemaField("MaintenanceWindow", "Enabled", "Bool", false),
                 new PolicySchemaField("MaintenanceWindow", "StartHour", "Int", 18, 0, 23),
@@ -393,8 +470,9 @@ namespace WinAutoRepair.Core
 
                 // 04 - Safeguards
                 new PolicySchemaField("Safeguards", "Configured", "Bool", false),
-                new PolicySchemaField("Safeguards", "RequireAcPower", "Bool", true),
-                new PolicySchemaField("Safeguards", "MinBatteryPercent", "Int", 40, 10, 100),
+                new PolicySchemaField("Safeguards", "RequireAcPower", "Bool", false),
+                new PolicySchemaField("Safeguards", "MinBatteryPercent", "Int", 20, 0, 100),
+                new PolicySchemaField("Safeguards", "PauseOnBatterySaver", "Bool", false),
                 new PolicySchemaField("Safeguards", "SkipDismOnMeteredNetwork", "Bool", true),
                 new PolicySchemaField("Safeguards", "MinFreeSpaceGB", "Int", 2, 0, 200),
                 new PolicySchemaField("Safeguards", "DeferRepairIfRebootPending", "Bool", true),
@@ -448,7 +526,38 @@ namespace WinAutoRepair.Core
                 new PolicySchemaField("Reboot", "Configured", "Bool", false),
                 new PolicySchemaField("Reboot", "Behavior", "Int", 0, 0, 2),
                 new PolicySchemaField("Reboot", "CountdownMinutes", "Int", 30, 5, 1440),
-                new PolicySchemaField("Reboot", "CustomMessage", "String", "")
+                new PolicySchemaField("Reboot", "CustomMessage", "String", ""),
+
+                // 08 - Agent self-update (MSI)
+                new PolicySchemaField("SelfUpdate", "Enabled", "Bool", false),
+                new PolicySchemaField("SelfUpdate", "Mode", "Int", 1, 1, 2),
+                new PolicySchemaField("SelfUpdate", "SourceType", "Int", 1, 1, 3),
+                new PolicySchemaField("SelfUpdate", "Source", "String", ""),
+                new PolicySchemaField("SelfUpdate", "Channel", "Int", 1, 1, 2),
+                new PolicySchemaField("SelfUpdate", "TargetVersion", "String", ""),
+                new PolicySchemaField("SelfUpdate", "ExpectedSha256", "String", ""),
+                new PolicySchemaField("SelfUpdate", "RequireSignature", "Bool", false),
+                new PolicySchemaField("SelfUpdate", "SignerThumbprint", "String", ""),
+                new PolicySchemaField("SelfUpdate", "ProxyUrl", "String", ""),
+                new PolicySchemaField("SelfUpdate", "RespectSafeguards", "Bool", true),
+                new PolicySchemaField("SelfUpdate", "DeferOnMeteredNetwork", "Bool", false),
+                new PolicySchemaField("SelfUpdate", "CatchUpIfMissed", "Bool", true),
+
+                new PolicySchemaField(SelfUpdateScheduleKey, "Configured", "Bool", false),
+                new PolicySchemaField(SelfUpdateScheduleKey, "Frequency", "Int", 2, 1, 6),
+                new PolicySchemaField(SelfUpdateScheduleKey, "Hour", "Int", 12, 0, 23),
+                new PolicySchemaField(SelfUpdateScheduleKey, "Minute", "Int", 0, 0, 59),
+                new PolicySchemaField(SelfUpdateScheduleKey, "Sunday", "Bool", false),
+                new PolicySchemaField(SelfUpdateScheduleKey, "Monday", "Bool", false),
+                new PolicySchemaField(SelfUpdateScheduleKey, "Tuesday", "Bool", true),
+                new PolicySchemaField(SelfUpdateScheduleKey, "Wednesday", "Bool", false),
+                new PolicySchemaField(SelfUpdateScheduleKey, "Thursday", "Bool", false),
+                new PolicySchemaField(SelfUpdateScheduleKey, "Friday", "Bool", false),
+                new PolicySchemaField(SelfUpdateScheduleKey, "Saturday", "Bool", false),
+                new PolicySchemaField(SelfUpdateScheduleKey, "DayOfMonth", "Int", 1, 1, 31),
+                new PolicySchemaField(SelfUpdateScheduleKey, "MonthlyWeekOrdinal", "Int", 2, 1, 5),
+                new PolicySchemaField(SelfUpdateScheduleKey, "RandomJitterMinutes", "Int", 120, 0, 240),
+                new PolicySchemaField(SelfUpdateScheduleKey, "IntervalHours", "Int", 24, 1, 168)
             };
 
             foreach (CleanmgrCategoryDef cat in WarConstants.CleanmgrCatalog)
@@ -481,19 +590,7 @@ namespace WinAutoRepair.Core
             p.Schedule.Configured = schedConfigured == true;
             if (schedConfigured != false)
             {
-                p.Schedule.Frequency = (ScheduleFrequency)ReadInt(provider, "Schedule", "Frequency", 2, 1, 5);
-                p.Schedule.Hour = ReadInt(provider, "Schedule", "Hour", 2, 0, 23);
-                p.Schedule.Minute = ReadInt(provider, "Schedule", "Minute", 0, 0, 59);
-                p.Schedule.Sunday = ReadBool(provider, "Schedule", "Sunday", false);
-                p.Schedule.Monday = ReadBool(provider, "Schedule", "Monday", false);
-                p.Schedule.Tuesday = ReadBool(provider, "Schedule", "Tuesday", false);
-                p.Schedule.Wednesday = ReadBool(provider, "Schedule", "Wednesday", true);
-                p.Schedule.Thursday = ReadBool(provider, "Schedule", "Thursday", false);
-                p.Schedule.Friday = ReadBool(provider, "Schedule", "Friday", false);
-                p.Schedule.Saturday = ReadBool(provider, "Schedule", "Saturday", false);
-                p.Schedule.DayOfMonth = ReadInt(provider, "Schedule", "DayOfMonth", 15, 1, 31);
-                p.Schedule.MonthlyWeekOrdinal = ReadInt(provider, "Schedule", "MonthlyWeekOrdinal", 3, 1, 5);
-                p.Schedule.RandomJitterMinutes = ReadInt(provider, "Schedule", "RandomJitterMinutes", 30, 0, 240);
+                ReadScheduleInto(provider, "Schedule", p.Schedule);
             }
 
             p.MaintenanceWindow.Enabled = ReadBool(provider, "MaintenanceWindow", "Enabled", false);
@@ -527,8 +624,9 @@ namespace WinAutoRepair.Core
             p.Safeguards.Configured = safeConfigured == true;
             if (safeConfigured != false)
             {
-                p.Safeguards.RequireAcPower = ReadBool(provider, "Safeguards", "RequireAcPower", true);
-                p.Safeguards.MinBatteryPercent = ReadInt(provider, "Safeguards", "MinBatteryPercent", 40, 10, 100);
+                p.Safeguards.RequireAcPower = ReadBool(provider, "Safeguards", "RequireAcPower", false);
+                p.Safeguards.MinBatteryPercent = ReadInt(provider, "Safeguards", "MinBatteryPercent", 20, 0, 100);
+                p.Safeguards.PauseOnBatterySaver = ReadBool(provider, "Safeguards", "PauseOnBatterySaver", false);
                 p.Safeguards.SkipDismOnMeteredNetwork = ReadBool(provider, "Safeguards", "SkipDismOnMeteredNetwork", true);
                 p.Safeguards.MinFreeSpaceGB = ReadInt(provider, "Safeguards", "MinFreeSpaceGB", 2, 0, 200);
                 p.Safeguards.DeferRepairIfRebootPending = ReadBool(provider, "Safeguards", "DeferRepairIfRebootPending", true);
@@ -601,7 +699,51 @@ namespace WinAutoRepair.Core
                 p.Reboot.CustomMessage = ReadString(provider, "Reboot", "CustomMessage", "");
             }
 
+            // 08 - Agent self-update (MSI)
+            p.SelfUpdate.Enabled = ReadBool(provider, "SelfUpdate", "Enabled", false);
+            if (p.SelfUpdate.Enabled)
+            {
+                p.SelfUpdate.Mode = (SelfUpdateMode)ReadInt(provider, "SelfUpdate", "Mode", 1, 1, 2);
+                p.SelfUpdate.SourceType = (SelfUpdateSourceType)ReadInt(provider, "SelfUpdate", "SourceType", 1, 1, 3);
+                p.SelfUpdate.Source = ReadString(provider, "SelfUpdate", "Source", "");
+                p.SelfUpdate.Channel = (SelfUpdateChannel)ReadInt(provider, "SelfUpdate", "Channel", 1, 1, 2);
+                p.SelfUpdate.TargetVersion = ReadString(provider, "SelfUpdate", "TargetVersion", "");
+                p.SelfUpdate.ExpectedSha256 = ReadString(provider, "SelfUpdate", "ExpectedSha256", "").Replace(" ", "").ToUpperInvariant();
+                p.SelfUpdate.RequireSignature = ReadBool(provider, "SelfUpdate", "RequireSignature", false);
+                p.SelfUpdate.SignerThumbprint = ReadString(provider, "SelfUpdate", "SignerThumbprint", "").Replace(" ", "").ToUpperInvariant();
+                p.SelfUpdate.ProxyUrl = ReadString(provider, "SelfUpdate", "ProxyUrl", "");
+                p.SelfUpdate.RespectSafeguards = ReadBool(provider, "SelfUpdate", "RespectSafeguards", true);
+                p.SelfUpdate.DeferOnMeteredNetwork = ReadBool(provider, "SelfUpdate", "DeferOnMeteredNetwork", false);
+                p.SelfUpdate.CatchUpIfMissed = ReadBool(provider, "SelfUpdate", "CatchUpIfMissed", true);
+
+                // Agenda própria da autoatualização; Desabilitada ou Não configurada = padrão (Terça 12:00, dispersão 120 min)
+                if (ReadNullableBool(provider, SelfUpdateScheduleKey, "Configured") == true)
+                    ReadScheduleInto(provider, SelfUpdateScheduleKey, p.SelfUpdate.Schedule);
+            }
+
             return p;
+        }
+
+        /// <summary>
+        /// Lê um bloco de agendamento (mesma estrutura de valores para manutenção e autoatualização),
+        /// usando os valores atuais de <paramref name="target"/> como padrão de cada campo ausente.
+        /// </summary>
+        public static void ReadScheduleInto(IPolicyValueProvider provider, string subKey, SchedulePolicy target)
+        {
+            target.Frequency = (ScheduleFrequency)ReadInt(provider, subKey, "Frequency", (int)target.Frequency, 1, 6);
+            target.Hour = ReadInt(provider, subKey, "Hour", target.Hour, 0, 23);
+            target.Minute = ReadInt(provider, subKey, "Minute", target.Minute, 0, 59);
+            target.Sunday = ReadBool(provider, subKey, "Sunday", target.Sunday);
+            target.Monday = ReadBool(provider, subKey, "Monday", target.Monday);
+            target.Tuesday = ReadBool(provider, subKey, "Tuesday", target.Tuesday);
+            target.Wednesday = ReadBool(provider, subKey, "Wednesday", target.Wednesday);
+            target.Thursday = ReadBool(provider, subKey, "Thursday", target.Thursday);
+            target.Friday = ReadBool(provider, subKey, "Friday", target.Friday);
+            target.Saturday = ReadBool(provider, subKey, "Saturday", target.Saturday);
+            target.DayOfMonth = ReadInt(provider, subKey, "DayOfMonth", target.DayOfMonth, 1, 31);
+            target.MonthlyWeekOrdinal = ReadInt(provider, subKey, "MonthlyWeekOrdinal", target.MonthlyWeekOrdinal, 1, 5);
+            target.RandomJitterMinutes = ReadInt(provider, subKey, "RandomJitterMinutes", target.RandomJitterMinutes, 0, 240);
+            target.IntervalHours = ReadInt(provider, subKey, "IntervalHours", target.IntervalHours, 1, 168);
         }
 
         public static bool? ReadNullableBool(IPolicyValueProvider provider, string subKey, string name)

@@ -5,7 +5,8 @@
     <InstallerPlatform>x64</InstallerPlatform>
     <DefineConstants>
       AgentBinDir=$(MSBuildThisFileDirectory)..\src\WinAutoRepair.Agent\bin\Release\net48;
-      AdmxDir=$(MSBuildThisFileDirectory)..\ADMX
+      AdmxDir=$(MSBuildThisFileDirectory)..\ADMX;
+      ProductVersion=$(WarVersion).0
     </DefineConstants>
     <SuppressIces>ICE61</SuppressIces>
   </PropertyGroup>

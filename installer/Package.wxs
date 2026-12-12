@@ -1,22 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   Package.wxs - WiX Toolset v5 64-bit Windows Installer (WinAutoRepair.msi)
-  Intune-WinAutoRepair v2.0.0 - https://github.com/sesantanajr/Intune-WinAutoRepair
+  Intune-WinAutoRepair - https://github.com/sesantanajr/Intune-WinAutoRepair
+  Versao: $(var.ProductVersion) (definida somente em Directory.Build.props)
 
-  Instala o servico nativo WinAutoRepair (NT AUTHORITY\SYSTEM, inicio automatico atrasado e
+  Instala o servico nativo WinAutoRepair (NT AUTHORITY\SYSTEM, inicio automatico ATRASADO e
   recuperacao automatica no SCM), registra a fonte de eventos no Windows Event Log, inclui os
   templates ADMX/ADML na pasta da aplicacao (e opcionalmente em C:\Windows\PolicyDefinitions
-  quando INSTALL_LOCAL_ADMX=1) e suporta atualizacao transacional (MajorUpgrade).
+  quando INSTALL_LOCAL_ADMX=1, valor lembrado em upgrades/autoatualizacao) e suporta
+  atualizacao transacional (MajorUpgrade), inclusive a autoatualizacao feita pelo proprio agente.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
 
   <Package Name="WinAutoRepair"
            Manufacturer="Sergio Sant'Ana Junior"
-           Version="2.0.0.0"
+           Version="$(var.ProductVersion)"
            UpgradeCode="7E6A94D8-4C3B-49A2-9E15-8D2B1F54C201"
            Language="1033"
-           Codepage="65001"
+           Codepage="1252"
            Scope="perMachine"
            InstallerVersion="500"
            Compressed="yes">
@@ -26,12 +28,29 @@
                         Keywords="Intune;ADMX;GPO;SFC;DISM;Cleanmgr;WindowsRepair" />
 
     <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed on this device."
-                  Schedule="afterInstallInitialize" />
+                  Schedule="afterInstallInitialize"
+                  AllowSameVersionUpgrades="no" />
+
+    <!-- Pre-requisitos: Windows x64 (10/11, Server 2016+) e .NET Framework 4.8 (Release >= 528040) -->
+    <Property Id="NETFX4_RELEASE" Secure="yes">
+      <RegistrySearch Id="Rs_NetFx4Release" Root="HKLM" Key="SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full" Name="Release" Type="raw" Bitness="always64" />
+    </Property>
+    <Launch Condition="Installed OR VersionNT64 &gt;= 603"
+            Message="WinAutoRepair requires 64-bit Windows 10/11 or Windows Server 2016 or later." />
+    <Launch Condition="Installed OR (NETFX4_RELEASE AND NETFX4_RELEASE &gt;= &quot;#528040&quot;)"
+            Message="WinAutoRepair requires .NET Framework 4.8 or later (built into Windows 10 1903+ and Windows 11)." />
 
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
 
-    <!-- Propriedades publicas opcionais para implantacao silenciosa msiexec -->
-    <Property Id="INSTALL_LOCAL_ADMX" Value="0" Secure="yes" />
+    <!-- Propriedades publicas opcionais para implantacao silenciosa msiexec.
+         INSTALL_LOCAL_ADMX e lembrada no registro para que upgrades (Intune, GPO ou autoatualizacao)
+         nao removam os templates de C:\Windows\PolicyDefinitions; um valor explicito na linha de comando prevalece. -->
+    <Property Id="INSTALL_LOCAL_ADMX" Secure="yes" />
+    <Property Id="SAVED_INSTALL_LOCAL_ADMX" Secure="yes">
+      <RegistrySearch Id="Rs_SavedLocalAdmx" Root="HKLM" Key="SOFTWARE\WinAutoRepair" Name="InstallLocalAdmx" Type="raw" Bitness="always64" />
+    </Property>
+    <SetProperty Id="INSTALL_LOCAL_ADMX" Value="[SAVED_INSTALL_LOCAL_ADMX]" After="AppSearch" Sequence="both"
+                 Condition="NOT INSTALL_LOCAL_ADMX AND SAVED_INSTALL_LOCAL_ADMX" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/sesantanajr/Intune-WinAutoRepair" />
     <Property Id="ARPHELPLINK" Value="https://github.com/sesantanajr/Intune-WinAutoRepair" />
     <Property Id="ARPCOMMENTS" Value="Agente nativo de reparo automatico do Windows (DISM, SFC e Cleanmgr) gerenciado via Intune/GPO ADMX." />
@@ -81,6 +100,7 @@
                         Account="LocalSystem"
                         ErrorControl="normal"
                         Vital="yes">
+          <ServiceConfig DelayedAutoStart="yes" OnInstall="yes" OnReinstall="yes" />
           <util:ServiceConfig FirstFailureActionType="restart"
                               SecondFailureActionType="restart"
                               ThirdFailureActionType="restart"
@@ -106,9 +126,13 @@
               Source="$(var.AgentBinDir)\WinAutoRepair.exe.config" />
       </Component>
 
-      <!-- Registro: EventLog Source, App Paths e metadados de instalacao MSI -->
-      <Component Id="Cmp_RegistryAndFolders" Directory="ImeLogsFolder" Guid="B8C52E10-7A41-4E53-9A1D-200000000003" NeverOverwrite="no">
+      <!-- Pasta de logs do Intune Management Extension: criada se ainda nao existir e NUNCA removida (pertence ao IME) -->
+      <Component Id="Cmp_ImeLogsFolder" Directory="ImeLogsFolder" Guid="B8C52E10-7A41-4E53-9A1D-200000000011" Permanent="yes">
         <CreateFolder />
+      </Component>
+
+      <!-- Registro: EventLog Source, App Paths e metadados de instalacao MSI -->
+      <Component Id="Cmp_Registry" Directory="INSTALLFOLDER" Guid="B8C52E10-7A41-4E53-9A1D-200000000010">
         <RegistryKey Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\EventLog\Application\WinAutoRepair">
           <RegistryValue Name="EventMessageFile" Type="expandable" Value="%SystemRoot%\Microsoft.NET\Framework64\v4.0.30319\EventLogMessages.dll" KeyPath="yes" />
           <RegistryValue Name="TypesSupported" Type="integer" Value="7" />
@@ -119,8 +143,9 @@
         </RegistryKey>
         <RegistryKey Root="HKLM" Key="SOFTWARE\WinAutoRepair">
           <RegistryValue Name="InstalledByMsi" Type="integer" Value="1" />
-          <RegistryValue Name="MsiVersion" Type="string" Value="2.0.0.0" />
+          <RegistryValue Name="MsiVersion" Type="string" Value="$(var.ProductVersion)" />
           <RegistryValue Name="InstallPath" Type="string" Value="[INSTALLFOLDER]" />
+          <RegistryValue Name="InstallLocalAdmx" Type="string" Value="[INSTALL_LOCAL_ADMX]" />
         </RegistryKey>
       </Component>
 

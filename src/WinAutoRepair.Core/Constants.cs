@@ -19,7 +19,7 @@ namespace WinAutoRepair.Core
 
     public static class WarConstants
     {
-        public const string Version = "2.0.0";
+        public const string Version = "2.1.0";
         public const string ServiceName = "WinAutoRepair";
         public const string ServiceDisplayName = "WinAutoRepair Maintenance Agent";
         public const string ServiceDescription = "Executa reparo automático de integridade do Windows (DISM e SFC) e Limpeza de Disco silenciosa (cleanmgr) no contexto SYSTEM conforme políticas ADMX/ADML (Microsoft Intune e GPO).";
@@ -43,6 +43,16 @@ namespace WinAutoRepair.Core
         public const string ExecutionMutexName = @"Global\WinAutoRepair.Execution";
         public const int ServiceControlTriggerNow = 128;
         public const int ServiceControlReloadPolicy = 129;
+        public const int ServiceControlCheckUpdate = 130;
+
+        // Autoatualização do agente (MSI)
+        public const string DefaultGitHubRepository = "sesantanajr/Intune-WinAutoRepair";
+        public const string MsiAssetName = "WinAutoRepair.msi";
+        public const string ChecksumAssetName = "SHA256SUMS.txt";
+        public const string UpdateManifestAssetName = "WinAutoRepair-update.json";
+        public const string SelfUpdateMsiLogFileName = "WinAutoRepair-SelfUpdate-msiexec.log";
+        public const long MaxUpdatePackageBytes = 100L * 1024L * 1024L;
+        public const string ProductDataDir = @"%ProgramData%\WinAutoRepair";
 
         // UpgradeCode fixo do MSI para suportar MajorUpgrade transacional no Intune e GPO
         public const string MsiUpgradeCode = "7E6A94D8-4C3B-49A2-9E15-8D2B1F54C201";

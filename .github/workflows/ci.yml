@@ -97,6 +97,7 @@ jobs:
           $out = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\war-logs" -Force
           Copy-Item "$env:ProgramData\Microsoft\IntuneManagementExtension\Logs\WinAutoRepair*" $out -ErrorAction SilentlyContinue
           Copy-Item "$env:RUNNER_TEMP\msi-*.log" $out -ErrorAction SilentlyContinue
+          Copy-Item "$env:RUNNER_TEMP\msi-uninstall\*.log" $out -ErrorAction SilentlyContinue
           try {
             Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'WinAutoRepair' } -ErrorAction Stop |
               Select-Object TimeCreated, Id, LevelDisplayName, Message | Format-List | Out-File "$out\events.txt"

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  WinAutoRepair.admx (v2.0)
+  WinAutoRepair.admx (v2.1)
   Intune-WinAutoRepair - https://github.com/sesantanajr/Intune-WinAutoRepair
   Author: Sergio Sant'Ana Junior
 
@@ -8,15 +8,16 @@
   (installed via WinAutoRepair.msi). Self-contained namespace with zero external ADMX dependencies and
   100% compatibility with Microsoft Intune "Import ADMX" and Active Directory Group Policy Central Store.
 -->
-<policyDefinitions xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" revision="2.0" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+<policyDefinitions xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" revision="2.1" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
   <policyNamespaces>
     <target prefix="winautorepair" namespace="SesantanaJr.Policies.WinAutoRepair" />
   </policyNamespaces>
-  <resources minRequiredRevision="2.0" />
+  <resources minRequiredRevision="2.1" />
 
   <supportedOn>
     <definitions>
       <definition name="SUPPORTED_Win10_Win11_Server" displayName="$(string.SUPPORTED_Win10_Win11_Server)" />
+      <definition name="SUPPORTED_WAR_v21" displayName="$(string.SUPPORTED_WAR_v21)" />
     </definitions>
   </supportedOn>
 
@@ -41,6 +42,9 @@
       <parentCategory ref="WAR_Root" />
     </category>
     <category name="WAR_Cat_Logging" displayName="$(string.WAR_Cat_Logging)">
+      <parentCategory ref="WAR_Root" />
+    </category>
+    <category name="WAR_Cat_SelfUpdate" displayName="$(string.WAR_Cat_SelfUpdate)">
       <parentCategory ref="WAR_Root" />
     </category>
   </categories>
@@ -100,6 +104,7 @@
           <item displayName="$(string.Freq_Biweekly)"><value><decimal value="3" /></value></item>
           <item displayName="$(string.Freq_MonthlyDay)"><value><decimal value="4" /></value></item>
           <item displayName="$(string.Freq_MonthlyNthWeekday)"><value><decimal value="5" /></value></item>
+          <item displayName="$(string.Freq_Interval)"><value><decimal value="6" /></value></item>
         </enum>
         <decimal id="Hour" valueName="Hour" required="true" minValue="0" maxValue="23" />
         <decimal id="Minute" valueName="Minute" required="true" minValue="0" maxValue="59" />
@@ -119,6 +124,7 @@
           <item displayName="$(string.Ordinal_Last)"><value><decimal value="5" /></value></item>
         </enum>
         <decimal id="RandomJitterMinutes" valueName="RandomJitterMinutes" required="true" minValue="0" maxValue="240" />
+        <decimal id="IntervalHours" valueName="IntervalHours" required="true" minValue="1" maxValue="168" />
       </elements>
     </policy>
 
@@ -177,7 +183,11 @@
           <trueValue><decimal value="1" /></trueValue>
           <falseValue><decimal value="0" /></falseValue>
         </boolean>
-        <decimal id="MinBatteryPercent" valueName="MinBatteryPercent" required="true" minValue="10" maxValue="100" />
+        <decimal id="MinBatteryPercent" valueName="MinBatteryPercent" required="true" minValue="0" maxValue="100" />
+        <boolean id="PauseOnBatterySaver" valueName="PauseOnBatterySaver">
+          <trueValue><decimal value="1" /></trueValue>
+          <falseValue><decimal value="0" /></falseValue>
+        </boolean>
         <boolean id="SkipDismOnMeteredNetwork" valueName="SkipDismOnMeteredNetwork">
           <trueValue><decimal value="1" /></trueValue>
           <falseValue><decimal value="0" /></falseValue>
@@ -361,6 +371,88 @@
         </enum>
         <decimal id="CountdownMinutes" valueName="CountdownMinutes" required="true" minValue="5" maxValue="1440" />
         <text id="CustomMessage" valueName="CustomMessage" maxLength="400" />
+      </elements>
+    </policy>
+
+    <!-- ============================================================== -->
+    <!-- 08 - Agent Self-Update (WinAutoRepair.msi)                     -->
+    <!-- ============================================================== -->
+    <policy name="WAR_SelfUpdate" class="Machine" displayName="$(string.WAR_SelfUpdate)" explainText="$(string.WAR_SelfUpdate_Help)" presentation="$(presentation.WAR_SelfUpdate)" key="Software\Policies\WinAutoRepair\SelfUpdate" valueName="Enabled">
+      <parentCategory ref="WAR_Cat_SelfUpdate" />
+      <supportedOn ref="SUPPORTED_WAR_v21" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+      <elements>
+        <enum id="Mode" valueName="Mode" required="true">
+          <item displayName="$(string.SU_Mode_Install)"><value><decimal value="1" /></value></item>
+          <item displayName="$(string.SU_Mode_Notify)"><value><decimal value="2" /></value></item>
+        </enum>
+        <enum id="SourceType" valueName="SourceType" required="true">
+          <item displayName="$(string.SU_Source_GitHub)"><value><decimal value="1" /></value></item>
+          <item displayName="$(string.SU_Source_Https)"><value><decimal value="2" /></value></item>
+          <item displayName="$(string.SU_Source_Share)"><value><decimal value="3" /></value></item>
+        </enum>
+        <text id="Source" valueName="Source" maxLength="1024" />
+        <enum id="Channel" valueName="Channel" required="true">
+          <item displayName="$(string.SU_Channel_Stable)"><value><decimal value="1" /></value></item>
+          <item displayName="$(string.SU_Channel_Prerelease)"><value><decimal value="2" /></value></item>
+        </enum>
+        <text id="TargetVersion" valueName="TargetVersion" maxLength="32" />
+        <text id="ExpectedSha256" valueName="ExpectedSha256" maxLength="64" />
+        <boolean id="RequireSignature" valueName="RequireSignature">
+          <trueValue><decimal value="1" /></trueValue>
+          <falseValue><decimal value="0" /></falseValue>
+        </boolean>
+        <text id="SignerThumbprint" valueName="SignerThumbprint" maxLength="64" />
+        <text id="ProxyUrl" valueName="ProxyUrl" maxLength="512" />
+        <boolean id="RespectSafeguards" valueName="RespectSafeguards">
+          <trueValue><decimal value="1" /></trueValue>
+          <falseValue><decimal value="0" /></falseValue>
+        </boolean>
+        <boolean id="DeferOnMeteredNetwork" valueName="DeferOnMeteredNetwork">
+          <trueValue><decimal value="1" /></trueValue>
+          <falseValue><decimal value="0" /></falseValue>
+        </boolean>
+        <boolean id="CatchUpIfMissed" valueName="CatchUpIfMissed">
+          <trueValue><decimal value="1" /></trueValue>
+          <falseValue><decimal value="0" /></falseValue>
+        </boolean>
+      </elements>
+    </policy>
+
+    <policy name="WAR_SelfUpdateSchedule" class="Machine" displayName="$(string.WAR_SelfUpdateSchedule)" explainText="$(string.WAR_SelfUpdateSchedule_Help)" presentation="$(presentation.WAR_SelfUpdateSchedule)" key="Software\Policies\WinAutoRepair\SelfUpdate\Schedule" valueName="Configured">
+      <parentCategory ref="WAR_Cat_SelfUpdate" />
+      <supportedOn ref="SUPPORTED_WAR_v21" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+      <elements>
+        <enum id="Frequency" valueName="Frequency" required="true">
+          <item displayName="$(string.Freq_Daily)"><value><decimal value="1" /></value></item>
+          <item displayName="$(string.Freq_Weekly)"><value><decimal value="2" /></value></item>
+          <item displayName="$(string.Freq_Biweekly)"><value><decimal value="3" /></value></item>
+          <item displayName="$(string.Freq_MonthlyDay)"><value><decimal value="4" /></value></item>
+          <item displayName="$(string.Freq_MonthlyNthWeekday)"><value><decimal value="5" /></value></item>
+          <item displayName="$(string.Freq_Interval)"><value><decimal value="6" /></value></item>
+        </enum>
+        <decimal id="Hour" valueName="Hour" required="true" minValue="0" maxValue="23" />
+        <decimal id="Minute" valueName="Minute" required="true" minValue="0" maxValue="59" />
+        <boolean id="Sunday" valueName="Sunday"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
+        <boolean id="Monday" valueName="Monday"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
+        <boolean id="Tuesday" valueName="Tuesday"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
+        <boolean id="Wednesday" valueName="Wednesday"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
+        <boolean id="Thursday" valueName="Thursday"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
+        <boolean id="Friday" valueName="Friday"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
+        <boolean id="Saturday" valueName="Saturday"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
+        <decimal id="DayOfMonth" valueName="DayOfMonth" required="true" minValue="1" maxValue="31" />
+        <enum id="MonthlyWeekOrdinal" valueName="MonthlyWeekOrdinal" required="true">
+          <item displayName="$(string.Ordinal_First)"><value><decimal value="1" /></value></item>
+          <item displayName="$(string.Ordinal_Second)"><value><decimal value="2" /></value></item>
+          <item displayName="$(string.Ordinal_Third)"><value><decimal value="3" /></value></item>
+          <item displayName="$(string.Ordinal_Fourth)"><value><decimal value="4" /></value></item>
+          <item displayName="$(string.Ordinal_Last)"><value><decimal value="5" /></value></item>
+        </enum>
+        <decimal id="RandomJitterMinutes" valueName="RandomJitterMinutes" required="true" minValue="0" maxValue="240" />
+        <decimal id="IntervalHours" valueName="IntervalHours" required="true" minValue="1" maxValue="168" />
       </elements>
     </policy>
 

@@ -52,6 +52,9 @@ namespace WinAutoRepair.Agent
                 case "trigger":
                     return TriggerRunningService();
 
+                case "update":
+                    return RunUpdateCommand(args, jsonFlag);
+
                 case "cleanup-uninstall":
                     return RunMsiUninstallCleanup();
 
@@ -105,6 +108,7 @@ namespace WinAutoRepair.Agent
 
             var orchestrator = new MaintenanceOrchestrator(state, inspector, new WindowsToolExecutor(log, inspector), log);
             AgentStatusReport report = orchestrator.BuildStatusReport(policy);
+            WinAutoRepairService.CreateSelfUpdateManager(state, inspector, log).FillStatus(report, policy);
 
             if (asJson)
             {
@@ -132,6 +136,22 @@ namespace WinAutoRepair.Agent
             Console.WriteLine($"  Reboot Pendente no SO   : {(string.IsNullOrEmpty(report.PendingSystemReboot) ? "Nenhum" : report.PendingSystemReboot)}");
             Console.WriteLine($"  Log CMTrace (IME)       : {report.MainLogFile}");
             Console.WriteLine($"  Resumo JSON (IME)       : {report.SummaryJsonFile}");
+            Console.WriteLine(new string('─', 72));
+            Console.WriteLine($"  Autoatualização         : {(report.SelfUpdateEnabled ? $"Ativa ({report.SelfUpdateMode})" : "Desativada")}");
+            if (report.SelfUpdateEnabled)
+            {
+                Console.WriteLine($"  Origem                  : {report.SelfUpdateSource}");
+                Console.WriteLine($"  Agenda                  : {report.SelfUpdateSchedule}");
+                Console.WriteLine($"  Próxima Verificação     : {report.SelfUpdateNextCheck}");
+            }
+            Console.WriteLine($"  Última Verificação      : {report.SelfUpdateLastCheck} ({report.SelfUpdateLastResult})");
+            Console.WriteLine($"  Detalhe                 : {report.SelfUpdateLastDetail}");
+            if (report.SelfUpdateAvailableVersion != "-")
+                Console.WriteLine($"  Versão Disponível       : {report.SelfUpdateAvailableVersion}");
+            if (report.SelfUpdateInProgress != "-")
+                Console.WriteLine($"  Instalando Versão       : {report.SelfUpdateInProgress}");
+            if (report.SelfUpdateDeferredReason != "-")
+                Console.WriteLine($"  Adiamento (atualização) : {report.SelfUpdateDeferredReason}");
             return 0;
         }
 
@@ -233,6 +253,73 @@ namespace WinAutoRepair.Agent
             }
         }
 
+        private static int RunUpdateCommand(string[] args, bool asJson)
+        {
+            if (!IsAdministratorOrSystem())
+            {
+                Console.Error.WriteLine("ERRO: 'WinAutoRepair.exe update' exige privilégios de Administrador ou SYSTEM.");
+                return 5;
+            }
+
+            var state = new RegistryStateStore();
+
+            // update --now: o serviço (SYSTEM) baixa, valida e instala imediatamente, usando a política de autoatualização
+            if (args.Any(a => IsFlag(a, "now") || IsFlag(a, "install")))
+            {
+                try
+                {
+                    SelfUpdateManager.RequestManualRun(state);
+                    using (var sc = new ServiceController(WarConstants.ServiceName))
+                    {
+                        if (sc.Status == ServiceControllerStatus.Stopped)
+                        {
+                            sc.Start();
+                            sc.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(15));
+                        }
+                        else if (sc.Status == ServiceControllerStatus.Running)
+                        {
+                            sc.ExecuteCommand(WarConstants.ServiceControlCheckUpdate);
+                        }
+                    }
+                    Console.WriteLine("Atualização imediata solicitada ao serviço WinAutoRepair. Acompanhe com 'WinAutoRepair.exe status' e no log CMTrace.");
+                    return 0;
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine($"Falha ao acionar o serviço WinAutoRepair: {ex.Message}");
+                    return 1;
+                }
+            }
+
+            // update [--check] [--json]: somente verifica (baixa e valida o pacote, sem instalar)
+            EffectivePolicy policy = PolicyLoader.Load();
+            var inspector = new WindowsSystemInspector();
+            var log = new CmTraceLogger(echoConsole: !asJson);
+            log.Configure(policy.Logging, readOnly: false);
+            SelfUpdateManager manager = WinAutoRepairService.CreateSelfUpdateManager(state, inspector, log);
+
+            using (var cts = new CancellationTokenSource())
+            {
+                Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
+                SelfUpdateResult result = manager.Run(policy, new SelfUpdatePlan { Reason = "ManualCheck", Manual = true }, checkOnly: true, cts.Token);
+                if (asJson)
+                {
+                    Console.WriteLine(SimpleJson.Serialize(result, indented: true));
+                }
+                else
+                {
+                    Console.WriteLine($"Versão instalada : {result.CurrentVersion}");
+                    Console.WriteLine($"Origem           : {result.Source}");
+                    Console.WriteLine($"Resultado        : {result.Outcome}");
+                    if (!string.IsNullOrEmpty(result.AvailableVersion))
+                        Console.WriteLine($"Versão na origem : {result.AvailableVersion}");
+                    Console.WriteLine($"Detalhe          : {result.Detail}");
+                }
+                // 0 = atualizado, 10 = atualização disponível, 1 = falha
+                return result.Outcome == "UpdateAvailable" ? 10 : result.Outcome == "Failed" ? 1 : 0;
+            }
+        }
+
         private static int RunMsiUninstallCleanup()
         {
             try
@@ -248,6 +335,11 @@ namespace WinAutoRepair.Agent
                 {
                     hklm.DeleteSubKeyTree(WarConstants.StateRootKey, throwOnMissingSubKey: false);
                 }
+
+                // Pacotes baixados pela autoatualização (a pasta de logs do Intune é preservada)
+                string dataDir = Environment.ExpandEnvironmentVariables(WarConstants.ProductDataDir);
+                if (System.IO.Directory.Exists(dataDir))
+                    System.IO.Directory.Delete(dataDir, recursive: true);
             }
             catch { }
             return 0;
@@ -266,6 +358,9 @@ namespace WinAutoRepair.Agent
             Console.WriteLine("  trigger               Sinaliza o serviço WinAutoRepair (SYSTEM) para iniciar um ciclo imediato.");
             Console.WriteLine("  run [--force]         Executa a manutenção interativamente no console atual (requer Admin).");
             Console.WriteLine("                        Opções extras: --audit | --repair-only | --cleanup-only");
+            Console.WriteLine("  update [--check]      Verifica a origem configurada (GitHub/HTTPS/UNC), baixa e valida o MSI sem instalar.");
+            Console.WriteLine("                        Código de saída: 0 = atualizado, 10 = atualização disponível, 1 = falha. --json disponível.");
+            Console.WriteLine("  update --now          Pede ao serviço (SYSTEM) para baixar, validar e instalar a atualização agora.");
             Console.WriteLine("  version               Exibe a versão instalada.");
             Console.WriteLine("  help                  Exibe esta ajuda.");
         }

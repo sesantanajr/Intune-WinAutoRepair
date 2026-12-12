@@ -1,0 +1,15 @@
+<Project>
+  <!--
+    Fonte única da versão do produto (EXE, DLL e MSI).
+    Atualize SOMENTE aqui; WarConstants.Version é validado contra este valor nos testes.
+  -->
+  <PropertyGroup>
+    <WarVersion>2.1.0</WarVersion>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(MSBuildProjectExtension)' == '.csproj'">
+    <Version>$(WarVersion)</Version>
+    <AssemblyVersion>$(WarVersion).0</AssemblyVersion>
+    <FileVersion>$(WarVersion).0</FileVersion>
+  </PropertyGroup>
+</Project>

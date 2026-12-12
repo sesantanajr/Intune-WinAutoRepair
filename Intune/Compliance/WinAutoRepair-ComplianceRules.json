@@ -67,12 +67,12 @@
         {
           "Language": "en_US",
           "Title": "Windows automatic maintenance is overdue",
-          "Description": "This device has not completed an automatic Windows maintenance cycle in over 35 days. Keep the device connected to AC power so scheduled maintenance can complete."
+          "Description": "This device has not completed an automatic Windows maintenance cycle in over 35 days. Keep the device powered on during the maintenance window (and connected to AC power if your Safeguards policy requires it), or run 'WinAutoRepair.exe trigger'."
         },
         {
           "Language": "pt_BR",
           "Title": "A manutencao automatica do Windows esta atrasada",
-          "Description": "Este dispositivo nao conclui um ciclo de manutencao automatica ha mais de 35 dias. Mantenha o equipamento conectado a tomada AC para permitir a execucao."
+          "Description": "Este dispositivo nao conclui um ciclo de manutencao automatica ha mais de 35 dias. Mantenha o equipamento ligado na janela de manutencao (e na tomada, se a politica de Condicoes exigir) ou execute 'WinAutoRepair.exe trigger'."
         }
       ]
     }
