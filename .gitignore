@@ -1,0 +1,10 @@
+bin/
+obj/
+dist/
+out/
+*.intunewin
+*.msi
+*.wixpdb
+.vs/
+.DS_Store
+Thumbs.db

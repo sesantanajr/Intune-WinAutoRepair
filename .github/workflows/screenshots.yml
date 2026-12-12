@@ -1,0 +1,64 @@
+name: Screenshots
+
+# Produces the REAL screenshots used in the README (gpedit.msc with the ADMX, Windows Services, Registry Editor and the
+# PowerShell console of a real maintenance run) plus the real CMTrace log, on a disposable GitHub-hosted runner.
+on:
+  # Re-captured whenever the capture tool or this workflow changes (and on demand)
+  push:
+    paths: ['tools/screenshots/**', '.github/workflows/screenshots.yml']
+  workflow_dispatch:
+    inputs:
+      part:
+        description: 'Part to capture (All, Ui, or Console)'
+        required: false
+        default: 'All'
+
+permissions:
+  contents: read
+
+jobs:
+  ui:
+    name: GPO editor, Windows Services and Registry Editor
+    if: ${{ inputs.part == '' || inputs.part == 'All' || inputs.part == 'Ui' }}
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Capture screenshots (UI)
+        shell: powershell
+        run: .\tools\screenshots\Capture-Screenshots.ps1 -Part Ui -OutDir "$env:RUNNER_TEMP\screens"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-ui
+          path: ${{ runner.temp }}\screens
+
+  console:
+    name: Real maintenance run (console + logs)
+    if: ${{ inputs.part == '' || inputs.part == 'All' || inputs.part == 'Console' }}
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Capture screenshots (console)
+        shell: powershell
+        run: .\tools\screenshots\Capture-Screenshots.ps1 -Part Console -OutDir "$env:RUNNER_TEMP\screens"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-console
+          path: ${{ runner.temp }}\screens

@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Intune-WinAutoRepair — Cover</title>
+<!--
+  Intune-WinAutoRepair repository cover (1280x640 CSS px), built only from REAL screenshots:
+  the Intune admin center profile with the eight WinAutoRepair policies and the Disk cleanup policy form.
+  Rendering: ./docs/design/render.sh (headless Chromium) -> docs/images/cover.png and social-preview.png
+-->
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1280px; height: 640px; overflow: hidden; }
+  body {
+    font-family: "Segoe UI", "Noto Sans", "Inter", "Helvetica Neue", Arial, sans-serif;
+    color: #1b1f24;
+    background: linear-gradient(160deg, #f8fafc 0%, #eef2f7 55%, #e3eaf3 100%);
+    position: relative;
+  }
+  .accent { position: absolute; left: 0; top: 0; bottom: 0; width: 8px; background: #0f6cbd; }
+
+  .left { position: absolute; left: 64px; top: 60px; width: 470px; }
+  .kicker { font-size: 15px; font-weight: 600; color: #0f6cbd; letter-spacing: .2px; }
+  h1 { margin-top: 18px; font-size: 58px; line-height: 1.02; font-weight: 700; letter-spacing: -1.2px; color: #11161c; }
+  h1 .light { font-weight: 400; color: #4a5563; }
+  .tagline { margin-top: 20px; font-size: 21px; line-height: 1.42; color: #2b333d; }
+  ul { margin-top: 28px; list-style: none; }
+  li { display: flex; align-items: flex-start; gap: 12px; font-size: 17px; line-height: 1.35; color: #2b333d; margin-bottom: 13px; }
+  li svg { flex: none; margin-top: 3px; }
+  .meta { position: absolute; left: 64px; bottom: 44px; display: flex; align-items: center; gap: 14px; font-size: 15px; color: #4a5563; }
+  .ver { background: #0f6cbd; color: #fff; font-weight: 600; font-size: 14px; padding: 5px 12px; border-radius: 999px; }
+
+  /* Real screenshots */
+  .win {
+    position: absolute; background: #fff; border-radius: 10px; overflow: hidden;
+    border: 1px solid #d5dbe3;
+    box-shadow: 0 1px 2px rgba(16, 24, 40, .06), 0 18px 40px rgba(16, 24, 40, .16);
+  }
+  .bar { height: 34px; display: flex; align-items: center; gap: 10px; padding: 0 14px; background: #f3f5f8; border-bottom: 1px solid #e1e6ec; font-size: 13px; color: #3d4652; }
+  .dots { display: flex; gap: 6px; }
+  .dots i { width: 10px; height: 10px; border-radius: 50%; background: #c9d0d9; display: block; }
+  .addr { flex: 1; margin-left: 8px; height: 22px; border-radius: 6px; background: #fff; border: 1px solid #e1e6ec; display: flex; align-items: center; padding: 0 10px; color: #5b6573; font-size: 12px; }
+  .shot { background-repeat: no-repeat; }
+
+  .profile { left: 570px; top: 54px; width: 664px; height: 362px; }
+  .profile .crumb { height: 34px; display: flex; align-items: center; padding: 0 18px; font-size: 13px; color: #3d4652; border-bottom: 1px solid #eef1f5; }
+  .profile .crumb b { font-weight: 600; color: #11161c; margin-left: 6px; }
+  /* 15-settings-enabled.png is 1568x593: show x 330..1360 (the policy table), scaled to 0.645 */
+  .profile .shot { height: 328px; background-image: url("../images/intune/15-settings-enabled.png"); background-size: 1011px auto; background-position: -213px -42px; }
+
+  .panel { left: 936px; top: 236px; width: 310px; height: 352px; }
+  /* 09-cleanup.png is 581x655: show the form without the scroll bar, scaled to 0.56 */
+  .panel .shot { height: 352px; background-image: url("../images/intune/09-cleanup.png"); background-size: 325px auto; background-position: -2px -2px; }
+</style>
+</head>
+<body>
+  <div class="accent"></div>
+
+  <div class="left">
+    <div class="kicker">Microsoft Intune &nbsp;·&nbsp; Windows 11 24H2 and later</div>
+    <h1>WinAutoRepair<br><span class="light">for Intune</span></h1>
+    <p class="tagline">Silent Windows maintenance as SYSTEM: real disk cleanup for every user profile and verified DISM and SFC repair, set by eight ADMX policies.</p>
+    <ul>
+      <li><svg width="18" height="18" viewBox="0 0 20 20"><circle cx="10" cy="10" r="10" fill="#0f6cbd"/><path d="M5.5 10.3l3 3 6-6.3" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>64-bit MSI and .intunewin, no user prompts</li>
+      <li><svg width="18" height="18" viewBox="0 0 20 20"><circle cx="10" cy="10" r="10" fill="#0f6cbd"/><path d="M5.5 10.3l3 3 6-6.3" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>Self-update driven by policy</li>
+      <li><svg width="18" height="18" viewBox="0 0 20 20"><circle cx="10" cy="10" r="10" fill="#0f6cbd"/><path d="M5.5 10.3l3 3 6-6.3" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>Password-protected uninstall</li>
+    </ul>
+  </div>
+
+  <div class="meta"><span class="ver">v1.1</span><span>github.com/sesantanajr/Intune-WinAutoRepair</span></div>
+
+  <div class="win profile">
+    <div class="bar"><div class="dots"><i></i><i></i><i></i></div><div class="addr">intune.microsoft.com &nbsp;›&nbsp; Devices &nbsp;›&nbsp; Configuration &nbsp;›&nbsp; WinAutoRepair</div></div>
+    <div class="shot"></div>
+  </div>
+
+  <div class="win panel">
+    <div class="shot"></div>
+  </div>
+</body>
+</html>

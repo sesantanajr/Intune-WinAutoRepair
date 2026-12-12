@@ -1,0 +1,21 @@
+name: Feature request
+description: A setting or behaviour that would help you manage your devices.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you are trying to do on your devices and why the current policies do not cover it.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like
+      description: How it could work, including the policy setting you would expect to configure.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you do today
+      description: Scripts, remediations or other tools you use instead.

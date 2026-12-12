@@ -1,0 +1,51 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    name: Build MSI, IntuneWin & Publish Release
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Verify tag matches Directory.Build.props
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: powershell
+        run: |
+          $v = [regex]::Match((Get-Content Directory.Build.props -Raw), '<WarVersion>([^<]+)</WarVersion>').Groups[1].Value
+          if ("v$v" -ne $env:GITHUB_REF_NAME) { throw "Tag $env:GITHUB_REF_NAME differs from v$v in Directory.Build.props" }
+
+      - name: Run unit & ADMX parity tests
+        shell: powershell
+        run: dotnet test WinAutoRepair.sln -c Release --verbosity normal
+
+      - name: Build WinAutoRepair.msi, WinAutoRepair.intunewin, ZIPs & SHA256SUMS
+        shell: powershell
+        run: |
+          & .\tools\Build-Release.ps1 -OutputDirectory .\dist
+          Get-Content .\dist\SHA256SUMS.txt | Write-Host
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: WinAutoRepair-release
+          path: dist/*
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

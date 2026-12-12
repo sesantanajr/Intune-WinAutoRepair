@@ -1,0 +1,15 @@
+<Project>
+  <!--
+    Single source of the product version (EXE, DLL and MSI); WarConstants.Version reads it from the assembly.
+    Build-Release.ps1 -Version x.y.z overrides it (/p:WarVersion=x.y.z) to build test packages.
+  -->
+  <PropertyGroup>
+    <WarVersion>1.1.0</WarVersion>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(MSBuildProjectExtension)' == '.csproj'">
+    <Version>$(WarVersion)</Version>
+    <AssemblyVersion>$(WarVersion).0</AssemblyVersion>
+    <FileVersion>$(WarVersion).0</FileVersion>
+  </PropertyGroup>
+</Project>

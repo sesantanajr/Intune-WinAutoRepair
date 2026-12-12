@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation (wiki)
+    url: https://github.com/sesantanajr/Intune-WinAutoRepair/wiki
+    about: Setup guide and a reference page for every policy.
+  - name: Security vulnerability
+    url: https://github.com/sesantanajr/Intune-WinAutoRepair/security/policy
+    about: Please report vulnerabilities privately, not as an issue.

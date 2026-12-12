@@ -1,0 +1,54 @@
+name: Bug report
+description: Something on a device did not work as the documentation says.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before opening the issue, run `WinAutoRepair.exe status` on the device and look at
+        `C:\ProgramData\Microsoft\IntuneManagementExtension\Logs\WinAutoRepair.log`.
+        Remove computer names, user names and tenant details from anything you paste.
+  - type: input
+    id: version
+    attributes:
+      label: Agent version
+      description: Output of `WinAutoRepair.exe version`.
+      placeholder: 1.1.0
+    validations:
+      required: true
+  - type: input
+    id: build
+    attributes:
+      label: Windows build
+      description: Output of `winver` or `[Environment]::OSVersion.Version`.
+      placeholder: 10.0.26100.4652
+    validations:
+      required: true
+  - type: dropdown
+    id: management
+    attributes:
+      label: How the policies are delivered
+      options:
+        - Intune (imported ADMX)
+        - Group Policy
+        - Local Group Policy (gpedit.msc)
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you expected, what you saw instead, and the steps to reproduce it.
+    validations:
+      required: true
+  - type: textarea
+    id: status
+    attributes:
+      label: Output of WinAutoRepair.exe status
+      render: text
+  - type: textarea
+    id: log
+    attributes:
+      label: Relevant lines of WinAutoRepair.log
+      description: Only the lines around the problem.
+      render: text

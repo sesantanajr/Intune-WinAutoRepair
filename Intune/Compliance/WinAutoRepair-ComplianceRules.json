@@ -1,0 +1,80 @@
+{
+  "Rules": [
+    {
+      "SettingName": "AgentInstalled",
+      "Operator": "IsEquals",
+      "DataType": "Boolean",
+      "Operand": true,
+      "MoreInfoUrl": "https://github.com/sesantanajr/Intune-WinAutoRepair",
+      "RemediationStrings": [
+        {
+          "Language": "en_US",
+          "Title": "WinAutoRepair MSI agent is not installed",
+          "Description": "The WinAutoRepair maintenance package (WinAutoRepair.msi) is not installed on this device. Sync with Microsoft Intune via Company Portal."
+        },
+        {
+          "Language": "pt_BR",
+          "Title": "O agente MSI do WinAutoRepair nao esta instalado",
+          "Description": "O pacote de manutencao WinAutoRepair (WinAutoRepair.msi) nao foi encontrado neste dispositivo. Sincronize com o Microsoft Intune pelo Portal da Empresa."
+        }
+      ]
+    },
+    {
+      "SettingName": "ServiceRunning",
+      "Operator": "IsEquals",
+      "DataType": "Boolean",
+      "Operand": true,
+      "MoreInfoUrl": "https://github.com/sesantanajr/Intune-WinAutoRepair",
+      "RemediationStrings": [
+        {
+          "Language": "en_US",
+          "Title": "WinAutoRepair Windows Service is not running",
+          "Description": "The WinAutoRepair Maintenance Agent Windows Service is stopped or missing. Restart the device or sync in Company Portal."
+        },
+        {
+          "Language": "pt_BR",
+          "Title": "O servico do Windows WinAutoRepair nao esta em execucao",
+          "Description": "O servico WinAutoRepair Maintenance Agent esta parado ou ausente. Reinicie o computador ou sincronize no Portal da Empresa."
+        }
+      ]
+    },
+    {
+      "SettingName": "LastRunHealthy",
+      "Operator": "IsEquals",
+      "DataType": "Boolean",
+      "Operand": true,
+      "MoreInfoUrl": "https://github.com/sesantanajr/Intune-WinAutoRepair",
+      "RemediationStrings": [
+        {
+          "Language": "en_US",
+          "Title": "Last Windows system integrity repair failed",
+          "Description": "The most recent SFC/DISM maintenance cycle reported a failure. Restart the device and contact IT support if the issue persists."
+        },
+        {
+          "Language": "pt_BR",
+          "Title": "O ultimo ciclo de reparo de integridade do Windows falhou",
+          "Description": "A execucao mais recente do reparo SFC/DISM registrou falha. Reinicie o computador e procure o suporte de TI caso o problema persista."
+        }
+      ]
+    },
+    {
+      "SettingName": "DaysSinceLastSuccess",
+      "Operator": "LessEquals",
+      "DataType": "Int64",
+      "Operand": 35,
+      "MoreInfoUrl": "https://github.com/sesantanajr/Intune-WinAutoRepair",
+      "RemediationStrings": [
+        {
+          "Language": "en_US",
+          "Title": "Windows automatic maintenance is overdue",
+          "Description": "This device has not completed an automatic Windows maintenance cycle in over 35 days. Keep the device powered on during the maintenance window (and connected to AC power if your Safeguards policy requires it), or run 'WinAutoRepair.exe trigger'."
+        },
+        {
+          "Language": "pt_BR",
+          "Title": "A manutencao automatica do Windows esta atrasada",
+          "Description": "Este dispositivo nao conclui um ciclo de manutencao automatica ha mais de 35 dias. Mantenha o equipamento ligado na janela de manutencao (e na tomada, se a politica de Condicoes exigir) ou execute 'WinAutoRepair.exe trigger'."
+        }
+      ]
+    }
+  ]
+}
