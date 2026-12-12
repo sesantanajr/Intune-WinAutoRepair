@@ -66,7 +66,7 @@ namespace WinAutoRepair.Agent
             _log = new CmTraceLogger(echoConsole: false);
 
             EffectivePolicy initialPolicy = PolicyLoader.Load();
-            _log.Configure(initialPolicy.Logging, readOnly: false);
+            _log.Configure(initialPolicy.Agent.VerboseLogging, readOnly: false);
 
             var tools = new WindowsToolExecutor(_log, _inspector);
             _orchestrator = new MaintenanceOrchestrator(_state, _inspector, tools, _log, useGlobalMutex: true);
@@ -77,12 +77,12 @@ namespace WinAutoRepair.Agent
             _state.SetString("Version", WarConstants.Version);
             _state.SetUtcDate("ServiceStartedUtc", DateTime.UtcNow);
 
-            _log.Write("Service", $"Serviço WinAutoRepair {WarConstants.Version} iniciado como SYSTEM (PID {Process.GetCurrentProcess().Id}). Monitorando HKLM\\{WarConstants.PolicyRootKey} em tempo real.");
-            _log.WriteEvent(1020, $"Serviço WinAutoRepair {WarConstants.Version} iniciado (contexto SYSTEM).", EventLogEntryType.Information);
+            _log.Write("Service", $"WinAutoRepair {WarConstants.Version} service started as SYSTEM (PID {Process.GetCurrentProcess().Id}). Watching HKLM\\{WarConstants.PolicyRootKey}.");
+            _log.WriteEvent(1020, $"WinAutoRepair {WarConstants.Version} service started (SYSTEM).", EventLogEntryType.Information);
 
-            // Confirma (ou reprova) uma autoatualização MSI disparada pela versão anterior do serviço
+            // Confirms (or fails) a self-update MSI started by the previous service version
             try { _selfUpdate.ReconcileAfterStart(); }
-            catch (Exception ex) { _log.Write("SelfUpdate", $"Falha ao conciliar autoatualização: {ex.Message}", WarLogSeverity.Warning); }
+            catch (Exception ex) { _log.Write("SelfUpdate", $"Could not reconcile the self-update: {ex.Message}", WarLogSeverity.Warning); }
 
             _workerThread = new Thread(ServiceWorkerLoop)
             {
@@ -102,14 +102,14 @@ namespace WinAutoRepair.Agent
         protected override void OnStop()
         {
             try { RequestAdditionalTime(15000); } catch { }
-            _log?.Write("Service", "Solicitação de parada do serviço recebida (SCM).");
+            _log?.Write("Service", "Service stop requested (SCM).");
             SignalStop(isOsShutdown: false);
         }
 
         protected override void OnShutdown()
         {
             try { RequestAdditionalTime(20000); } catch { }
-            _log?.Write("Service", "Notificação de desligamento/reinicialização do Windows recebida (OnShutdown).", WarLogSeverity.Warning);
+            _log?.Write("Service", "Windows shutdown or restart notification received.", WarLogSeverity.Warning);
             SignalStop(isOsShutdown: true);
         }
 
@@ -125,7 +125,7 @@ namespace WinAutoRepair.Agent
                     break;
 
                 case PowerBroadcastStatus.PowerStatusChange:
-                    // Ex.: notebook conectado à fonte AC -> reavalia imediatamente execuções adiadas por bateria
+                    // For example, a laptop plugged in: re-evaluate cycles deferred by battery right away
                     _wakeSignal.Set();
                     break;
             }
@@ -136,19 +136,19 @@ namespace WinAutoRepair.Agent
         {
             if (command == WarConstants.ServiceControlTriggerNow)
             {
-                _log?.Write("Service", "Comando remoto recebido (SCM 128): disparo imediato solicitado.");
+                _log?.Write("Service", "Control code 128: run maintenance now.");
                 _state?.SetInt("PendingServiceTrigger", 1);
                 _wakeSignal.Set();
             }
             else if (command == WarConstants.ServiceControlCheckUpdate)
             {
-                _log?.Write("Service", "Comando remoto recebido (SCM 130): verificação/instalação imediata de atualização do agente.");
+                _log?.Write("Service", "Control code 130: check for and install an agent update now.");
                 if (_state != null) SelfUpdateManager.RequestManualRun(_state);
                 _wakeSignal.Set();
             }
             else if (command == WarConstants.ServiceControlReloadPolicy)
             {
-                _log?.Write("Service", "Comando remoto recebido (SCM 129): recarga imediata de políticas.", WarLogSeverity.Verbose);
+                _log?.Write("Service", "Control code 129: reload policy.", WarLogSeverity.Verbose);
                 _wakeSignal.Set();
             }
         }
@@ -176,9 +176,11 @@ namespace WinAutoRepair.Agent
                     try
                     {
                         EffectivePolicy policy = PolicyLoader.Load();
-                        _log.Configure(policy.Logging, readOnly: false);
+                        _log.Configure(policy.Agent.VerboseLogging, readOnly: false);
+                        if (policy.UninstallProtection.Enabled)
+                            UninstallGuard.HardenPolicyKey(_log);
 
-                        // Enquanto o msiexec da autoatualização roda, nenhum ciclo novo é iniciado
+                        // No new cycle starts while the self-update msiexec is running
                         _selfUpdate.Poll();
                         bool updating = _selfUpdate.IsInstallInProgress(out _);
 
@@ -187,10 +189,10 @@ namespace WinAutoRepair.Agent
                             PendingCyclePlan plan = _orchestrator.SyncPolicyAndEvaluate(policy);
                             if (plan != null && !_stopCts.IsCancellationRequested)
                             {
-                                // Se a parada ocorrer por desligamento do SO OU parada do serviço durante um ciclo,
-                                // passamos linkedRunAbort.Token para preservar o checkpoint e encerrar processos filhos limpos.
+                                // A service stop or OS shutdown during the cycle cancels this token: the checkpoint is
+                                // kept and child processes are ended cleanly.
                                 _orchestrator.ExecuteCycle(policy, plan, linkedRunAbort.Token);
-                                continue; // Reavalia imediatamente após concluir um ciclo
+                                continue; // re-evaluate right after a cycle
                             }
 
                             bool maintenanceBusy = MaintenanceOrchestrator.IsGlobalExecutionMutexHeldByAnotherProcess();
@@ -203,15 +205,15 @@ namespace WinAutoRepair.Agent
                     }
                     catch (Exception ex)
                     {
-                        _log?.Write("Service", $"Exceção no loop principal do serviço: {ex.Message}", WarLogSeverity.Error);
+                        _log?.Write("Service", $"Unhandled error in the service loop: {ex.Message}", WarLogSeverity.Error);
                     }
 
-                    // Batimento leve de 30s ou despertar instantâneo por alteração de registro / evento de energia / comando SCM
+                    // 30-second heartbeat, or an immediate wake-up on a policy change, power event or control code
                     _wakeSignal.WaitOne(TimeSpan.FromSeconds(30));
                 }
             }
 
-            _log?.Write("Service", "Serviço WinAutoRepair encerrado com segurança.");
+            _log?.Write("Service", "WinAutoRepair service stopped.");
         }
 
         internal static SelfUpdateManager CreateSelfUpdateManager(IStateStore state, ISystemInspector inspector, IWarLogger log)
@@ -234,7 +236,7 @@ namespace WinAutoRepair.Agent
                     IntPtr hKey = IntPtr.Zero;
                     try
                     {
-                        // Tenta abrir HKLM\SOFTWARE\Policies\WinAutoRepair; se ainda não existir, monitora HKLM\SOFTWARE\Policies
+                        // Watch HKLM\SOFTWARE\Policies\WinAutoRepair, or HKLM\SOFTWARE\Policies until it exists
                         int rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE, WarConstants.PolicyRootKey, 0, KEY_NOTIFY | KEY_WOW64_64KEY, out hKey);
                         if (rc != 0 || hKey == IntPtr.Zero)
                         {
@@ -255,7 +257,7 @@ namespace WinAutoRepair.Agent
                                 int signaled = WaitHandle.WaitAny(new WaitHandle[] { regChangedEvent, _stopCts.Token.WaitHandle });
                                 if (signaled == 0 && !_stopCts.IsCancellationRequested)
                                 {
-                                    // Pequeno debounce de 400ms para agrupar múltiplas gravações simultâneas do GPO/Intune CSP
+                                    // 400 ms debounce to group the burst of writes from Group Policy or the Intune Policy CSP
                                     Thread.Sleep(400);
                                     _wakeSignal.Set();
                                 }

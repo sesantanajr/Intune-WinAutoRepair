@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Intune Remediations - detection script: reports WinAutoRepair v2.0 service & maintenance health.
+    Intune Remediations - detection script: reports WinAutoRepair 3.0 service and maintenance health.
 
 .DESCRIPTION
     Prints a one-line summary in Intune Remediations ("Pre-remediation detection output") and exits:
@@ -59,7 +59,8 @@ try {
     $lastRun = Format-Utc ([string](Get-Value64 'SOFTWARE\WinAutoRepair' 'LastRunStartUtc'))
     $lastSuccessText = [string](Get-Value64 'SOFTWARE\WinAutoRepair' 'LastSuccessUtc')
 
-    $line = 'v{0} | Service={1} | Policy={2} | State={3} | Last={4} {5} | {6}' -f $version, $svc.Status, $(if ($policyEnabled) { 'On' } else { 'Off' }), $state, $lastRun, $result, $summary
+    $restart = ([int](Get-Value64 'SOFTWARE\WinAutoRepair' 'LastRunRebootRequired') -eq 1)
+    $line = 'v{0} | Service={1} | Policy={2} | State={3} | Last={4} {5}{6} | {7}' -f $version, $svc.Status, $(if ($policyEnabled) { 'On' } else { 'Off' }), $state, $lastRun, $result, $(if ($restart) { ' (restart required)' } else { '' }), $summary
     if ($line.Length -gt 2000) { $line = $line.Substring(0, 2000) }
 
     $problem = $null

@@ -13,7 +13,7 @@ permissions:
 jobs:
   build-and-unit:
     name: Build MSI + C# xUnit & Lint
-    runs-on: windows-latest
+    runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
 
@@ -22,10 +22,9 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
-      - name: Run C# xUnit tests (Core + ADMX/ADML parity)
+      - name: Run C# xUnit tests (engine, cleanup, uninstall protection, ADMX/ADML parity)
         shell: powershell
-        run: |
-          dotnet test WinAutoRepair.sln -c Release --verbosity normal
+        run: dotnet test WinAutoRepair.sln -c Release --verbosity normal
 
       - name: Build WinAutoRepair.msi (WiX v5 x64) and WinAutoRepair.intunewin
         shell: powershell
@@ -33,7 +32,13 @@ jobs:
           & .\tools\Build-Release.ps1 -OutputDirectory .\dist
           Get-Content .\dist\SHA256SUMS.txt | Write-Host
 
-      - name: Lint PowerShell helper scripts (PSScriptAnalyzer)
+      - name: Build a newer test package (3.0.1) for the self-update end-to-end test
+        shell: powershell
+        run: |
+          & .\tools\Build-Release.ps1 -OutputDirectory .\dist-next -Version 3.0.1 -SkipIntuneWin
+          Get-Content .\dist-next\SHA256SUMS.txt | Write-Host
+
+      - name: Lint PowerShell scripts (PSScriptAnalyzer)
         shell: powershell
         run: |
           [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -46,29 +51,27 @@ jobs:
           $r | Format-Table RuleName, Severity, ScriptName, Line, Message -AutoSize -Wrap | Out-String -Width 300 | Write-Host
           if (@($r | Where-Object Severity -eq 'Error').Count) { throw 'PSScriptAnalyzer found errors.' }
 
-      - name: Upload built MSI & Intune packages
+      - name: Upload built packages
         uses: actions/upload-artifact@v4
         with:
           name: WinAutoRepair-dist
-          path: dist/*
+          path: |
+            dist/*
+            dist-next/*
 
   integration:
-    name: MSI + Service Integration (${{ matrix.os }})
+    name: End-to-end as SYSTEM (Windows build 26100)
     needs: build-and-unit
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2022, windows-2025]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    runs-on: windows-2025
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download built MSI & Intune packages
+      - name: Download built packages
         uses: actions/download-artifact@v4
         with:
           name: WinAutoRepair-dist
-          path: dist
+          path: .
 
       - name: Install Pester 5
         shell: powershell
@@ -80,7 +83,7 @@ jobs:
           Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
           Install-Module Pester -MinimumVersion 5.5.0 -Scope CurrentUser -Force -SkipPublisherCheck
 
-      - name: End-to-end MSI + Windows Service SYSTEM tests
+      - name: MSI, cleanup, real DISM/SFC repair, self-update and uninstall protection
         shell: powershell
         run: |
           Import-Module Pester -MinimumVersion 5.5.0
@@ -88,6 +91,9 @@ jobs:
           $c.Run.Path = 'tests/Integration.Windows.Tests.ps1'
           $c.Run.Exit = $true
           $c.Output.Verbosity = 'Detailed'
+          $c.TestResult.Enabled = $true
+          $c.TestResult.OutputPath = "$env:RUNNER_TEMP\war-logs\pester.xml"
+          $null = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\war-logs" -Force
           Invoke-Pester -Configuration $c
 
       - name: Collect diagnostic logs
@@ -97,7 +103,8 @@ jobs:
           $out = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\war-logs" -Force
           Copy-Item "$env:ProgramData\Microsoft\IntuneManagementExtension\Logs\WinAutoRepair*" $out -ErrorAction SilentlyContinue
           Copy-Item "$env:RUNNER_TEMP\msi-*.log" $out -ErrorAction SilentlyContinue
-          Copy-Item "$env:RUNNER_TEMP\msi-uninstall\*.log" $out -ErrorAction SilentlyContinue
+          Copy-Item "$env:RUNNER_TEMP\war-it\*.log" $out -ErrorAction SilentlyContinue
+          Copy-Item "$env:RUNNER_TEMP\war-it\uninstall-intune\*.log" $out -ErrorAction SilentlyContinue
           try {
             Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'WinAutoRepair' } -ErrorAction Stop |
               Select-Object TimeCreated, Id, LevelDisplayName, Message | Format-List | Out-File "$out\events.txt"
@@ -107,5 +114,27 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: winautorepair-logs-${{ matrix.os }}
+          name: winautorepair-logs
           path: ${{ runner.temp }}/war-logs
+
+  unsupported-os:
+    name: Refuses to install on an older build (Windows Server 2022, build 20348)
+    needs: build-and-unit
+    runs-on: windows-2022
+    steps:
+      - name: Download built packages
+        uses: actions/download-artifact@v4
+        with:
+          name: WinAutoRepair-dist
+          path: .
+
+      - name: msiexec must fail with the Windows 11 24H2 launch condition
+        shell: powershell
+        run: |
+          $log = "$env:RUNNER_TEMP\msi-unsupported.log"
+          $p = Start-Process msiexec.exe -ArgumentList "/i `"$PWD\dist\WinAutoRepair.msi`" /qn /norestart /l*v `"$log`"" -Wait -PassThru
+          Write-Host "msiexec exit code: $($p.ExitCode)"
+          if ($p.ExitCode -ne 1603) { throw "Expected 1603, got $($p.ExitCode)" }
+          if (-not (Select-String -Path $log -Pattern 'requires 64-bit Windows 11, version 24H2' -Quiet)) { throw 'Launch condition message not found in the MSI log.' }
+          if (Get-Service WinAutoRepair -ErrorAction SilentlyContinue) { throw 'The service must not be installed.' }
+          Write-Host 'Install correctly refused on an unsupported Windows build.'

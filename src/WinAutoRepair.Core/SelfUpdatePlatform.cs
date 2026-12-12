@@ -14,7 +14,7 @@ using System.Security.Principal;
 
 namespace WinAutoRepair.Core
 {
-    /// <summary>Transporte HTTPS (HttpClient, TLS do sistema, proxy da máquina ou da política) e cópia de UNC/local.</summary>
+    /// <summary>HTTPS transport (HttpClient, system TLS, machine or policy proxy) and UNC/local file copy.</summary>
     public sealed class HttpUpdateTransport : IUpdateTransport
     {
         private const int MaxTextBytes = 4 * 1024 * 1024;
@@ -40,8 +40,8 @@ namespace WinAutoRepair.Core
             if (IsPath(location))
             {
                 var fi = new FileInfo(location);
-                if (!fi.Exists) throw new FileNotFoundException("Pacote de atualização não encontrado: " + location);
-                if (fi.Length > maxBytes) throw new InvalidOperationException($"Pacote excede o limite de {maxBytes / (1024 * 1024)} MB.");
+                if (!fi.Exists) throw new FileNotFoundException("Update package not found: " + location);
+                if (fi.Length > maxBytes) throw new InvalidOperationException($"Package exceeds the limit of {maxBytes / (1024 * 1024)} MB.");
                 using (FileStream src = File.OpenRead(location))
                 using (FileStream dst = new FileStream(destinationPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
@@ -57,7 +57,7 @@ namespace WinAutoRepair.Core
                 EnsureSuccess(resp, location);
                 long? len = resp.Content.Headers.ContentLength;
                 if (len.HasValue && len.Value > maxBytes)
-                    throw new InvalidOperationException($"Pacote excede o limite de {maxBytes / (1024 * 1024)} MB.");
+                    throw new InvalidOperationException($"Package exceeds the limit of {maxBytes / (1024 * 1024)} MB.");
                 using (Stream s = resp.Content.ReadAsStreamAsync().GetAwaiter().GetResult())
                 using (FileStream dst = new FileStream(destinationPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
@@ -129,9 +129,9 @@ namespace WinAutoRepair.Core
         {
             if (resp.RequestMessage?.RequestUri != null &&
                 !string.Equals(resp.RequestMessage.RequestUri.Scheme, "https", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("Redirecionamento para conexão não HTTPS bloqueado.");
+                throw new InvalidOperationException("Redirect to a non-HTTPS connection blocked.");
             if (!resp.IsSuccessStatusCode)
-                throw new InvalidOperationException($"HTTP {(int)resp.StatusCode} {resp.ReasonPhrase} em {url}");
+                throw new InvalidOperationException($"HTTP {(int)resp.StatusCode} {resp.ReasonPhrase} for {url}");
         }
 
         private static void CopyLimited(Stream src, Stream dst, long maxBytes, CancellationToken ct)
@@ -143,13 +143,13 @@ namespace WinAutoRepair.Core
             {
                 ct.ThrowIfCancellationRequested();
                 total += read;
-                if (total > maxBytes) throw new InvalidOperationException($"Conteúdo excede o limite de {maxBytes / (1024 * 1024)} MB.");
+                if (total > maxBytes) throw new InvalidOperationException($"Content exceeds the limit of {maxBytes / (1024 * 1024)} MB.");
                 dst.Write(buffer, 0, read);
             }
         }
     }
 
-    /// <summary>Lê propriedades do MSI (msi.dll) e valida Authenticode (wintrust.dll).</summary>
+    /// <summary>Reads MSI properties (msi.dll) and validates Authenticode (wintrust.dll).</summary>
     public sealed class WindowsPackageVerifier : IUpdatePackageVerifier
     {
         [DllImport("msi.dll", CharSet = CharSet.Unicode)]
@@ -208,11 +208,11 @@ namespace WinAutoRepair.Core
             try
             {
                 uint rc = MsiOpenDatabase(msiPath, IntPtr.Zero /* MSIDBOPEN_READONLY */, out db);
-                if (rc != 0) throw new InvalidOperationException($"MsiOpenDatabase falhou ({rc}) — arquivo não é um pacote MSI válido.");
+                if (rc != 0) throw new InvalidOperationException($"MsiOpenDatabase failed ({rc}) — file is not a valid MSI package.");
                 rc = MsiDatabaseOpenView(db, "SELECT `Property`, `Value` FROM `Property`", out view);
-                if (rc != 0) throw new InvalidOperationException($"MsiDatabaseOpenView falhou ({rc}).");
+                if (rc != 0) throw new InvalidOperationException($"MsiDatabaseOpenView failed ({rc}).");
                 rc = MsiViewExecute(view, IntPtr.Zero);
-                if (rc != 0) throw new InvalidOperationException($"MsiViewExecute falhou ({rc}).");
+                if (rc != 0) throw new InvalidOperationException($"MsiViewExecute failed ({rc}).");
 
                 var info = new MsiPackageInfo();
                 while (MsiViewFetch(view, out IntPtr rec) == 0)
@@ -247,7 +247,7 @@ namespace WinAutoRepair.Core
         {
             uint len = 0;
             var sb = new StringBuilder(1);
-            uint rc = MsiRecordGetString(rec, field, sb, ref len); // ERROR_MORE_DATA (234) informa o tamanho
+            uint rc = MsiRecordGetString(rec, field, sb, ref len); // ERROR_MORE_DATA (234) reports the required size
             if (rc != 234 && rc != 0) return string.Empty;
             len++;
             sb = new StringBuilder((int)len);
@@ -273,7 +273,7 @@ namespace WinAutoRepair.Core
                 {
                     cbStruct = (uint)Marshal.SizeOf(typeof(WINTRUST_DATA)),
                     dwUIChoice = 2,            // WTD_UI_NONE
-                    fdwRevocationChecks = 0,   // WTD_REVOKE_NONE (funciona offline; a cadeia ainda precisa ser confiável)
+                    fdwRevocationChecks = 0,   // WTD_REVOKE_NONE (works offline; the chain must still be trusted)
                     dwUnionChoice = 1,         // WTD_CHOICE_FILE
                     pFile = pFile,
                     dwStateAction = 0,         // WTD_STATEACTION_IGNORE
@@ -289,7 +289,7 @@ namespace WinAutoRepair.Core
 
                 try
                 {
-#pragma warning disable SYSLIB0057 // API equivalente ainda não existe no X509CertificateLoader para arquivos assinados
+#pragma warning disable SYSLIB0057 // no equivalent API exists yet in X509CertificateLoader for signed files
                     X509Certificate cert = X509Certificate.CreateFromSignedFile(filePath);
 #pragma warning restore SYSLIB0057
                     result.Thumbprint = cert.GetCertHashString();
@@ -297,7 +297,7 @@ namespace WinAutoRepair.Core
                 }
                 catch
                 {
-                    if (result.Error == null) result.Error = "sem certificado";
+                    if (result.Error == null) result.Error = "no certificate";
                 }
             }
             catch (Exception ex)
@@ -315,7 +315,7 @@ namespace WinAutoRepair.Core
         }
     }
 
-    /// <summary>Prepara a pasta protegida e inicia o msiexec silencioso desacoplado do serviço.</summary>
+    /// <summary>Prepares the protected folder and starts msiexec silently, detached from the service.</summary>
     public sealed class WindowsUpdateInstaller : IUpdateInstaller
     {
         private sealed class ProcessHandle : IInstallHandle
@@ -330,7 +330,7 @@ namespace WinAutoRepair.Core
         {
             Directory.CreateDirectory(directory);
 #if NETFRAMEWORK
-            // Somente SYSTEM e Administradores: impede que um usuário comum troque o MSI entre a validação e a instalação
+            // SYSTEM and Administrators only: prevents a regular user from swapping the MSI between validation and installation
             var sec = new DirectorySecurity();
             sec.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
             var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
@@ -355,7 +355,7 @@ namespace WinAutoRepair.Core
                 WorkingDirectory = Path.GetDirectoryName(msiPath) ?? Environment.SystemDirectory
             };
             Process p = Process.Start(psi);
-            if (p == null) throw new InvalidOperationException("Falha ao iniciar msiexec.exe.");
+            if (p == null) throw new InvalidOperationException("Failed to start msiexec.exe.");
             return new ProcessHandle(p);
         }
     }

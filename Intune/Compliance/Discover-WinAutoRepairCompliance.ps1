@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Intune Custom Compliance - discovery script for WinAutoRepair v2.0 (MSI & Windows Service).
+    Intune Custom Compliance - discovery script for WinAutoRepair 3.0 (MSI and Windows service).
 
 .DESCRIPTION
     Outputs a single-line compressed JSON object evaluated against

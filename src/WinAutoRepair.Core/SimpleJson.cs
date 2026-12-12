@@ -8,7 +8,7 @@ using System.Text;
 namespace WinAutoRepair.Core
 {
     /// <summary>
-    /// Serializador JSON RFC-8259 leve e sem dependências externas para .NET Framework 4.8 e .NET moderno.
+    /// Lightweight RFC-8259 JSON serializer with no external dependencies, for .NET Framework 4.8 and modern .NET.
     /// </summary>
     public static class SimpleJson
     {

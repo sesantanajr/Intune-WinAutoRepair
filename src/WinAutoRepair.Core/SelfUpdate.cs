@@ -12,22 +12,22 @@ using System.Threading;
 namespace WinAutoRepair.Core
 {
     // ======================================================================================
-    //  Autoatualização do agente (WinAutoRepair.msi) controlada por política ADMX (Intune/GPO)
+    //  Agent self-update (WinAutoRepair.msi) controlled by ADMX policy (Intune/GPO)
     //
-    //  Fluxo: agenda própria (SelfUpdate\Schedule) -> salvaguardas de energia/rede -> resolve
-    //  a fonte (GitHub Releases, URL HTTPS/manifesto JSON ou compartilhamento UNC) -> baixa para
-    //  %ProgramData%\WinAutoRepair\Updates (ACL apenas SYSTEM/Administradores) -> valida SHA-256
-    //  e/ou assinatura Authenticode -> valida UpgradeCode/ProductVersion do MSI -> msiexec /qn.
-    //  O MSI para o serviço, faz o MajorUpgrade e o inicia de novo; a nova versão confirma o
-    //  resultado em ReconcileAfterStart() (eventos 1030-1034 no Application log).
+    //  Flow: own schedule (SelfUpdate\Schedule) -> power/network safeguards -> resolve
+    //  the source (GitHub Releases, HTTPS URL/JSON manifest or UNC file share) -> download to
+    //  %ProgramData%\WinAutoRepair\Updates (ACL: SYSTEM/Administrators only) -> validate SHA-256
+    //  and/or Authenticode signature -> validate the MSI UpgradeCode/ProductVersion -> msiexec /qn.
+    //  The MSI stops the service, performs the MajorUpgrade and starts it again; the new version
+    //  confirms the result in ReconcileAfterStart() (events 1030-1034 in the Application log).
     // ======================================================================================
 
     public sealed class UpdateCandidate
     {
-        public string Version { get; set; }          // null quando só é conhecida após baixar o MSI (URL/UNC direto)
-        public string PackageLocation { get; set; }  // URL https:// ou caminho local/UNC do .msi
-        public string ExpectedSha256 { get; set; }   // de SHA256SUMS.txt / .sha256 / manifesto (hex maiúsculo) ou null
-        public string Origin { get; set; }           // descrição para logs
+        public string Version { get; set; }          // null when only known after downloading the MSI (direct URL/UNC)
+        public string PackageLocation { get; set; }  // https:// URL or local/UNC path of the .msi
+        public string ExpectedSha256 { get; set; }   // from SHA256SUMS.txt / .sha256 / manifest (uppercase hex) or null
+        public string Origin { get; set; }           // description for logs
     }
 
     public sealed class MsiPackageInfo
@@ -50,7 +50,7 @@ namespace WinAutoRepair.Core
     {
         string GetText(string url, string proxyUrl, CancellationToken ct);
         void DownloadFile(string location, string destinationPath, string proxyUrl, long maxBytes, CancellationToken ct);
-        /// <summary>Lê um arquivo "irmão" (ex.: SHA256SUMS.txt) ao lado do pacote; null se não existir.</summary>
+        /// <summary>Reads a sibling file (e.g. SHA256SUMS.txt) next to the package; null if it does not exist.</summary>
         string TryReadSiblingText(string packageLocation, string siblingName, string proxyUrl, CancellationToken ct);
     }
 
@@ -90,7 +90,7 @@ namespace WinAutoRepair.Core
 
     public static class UpdateVersion
     {
-        /// <summary>Aceita "2.1.0", "v2.1.0", "2.1.0.0", "v2.2.0-beta.1" (sufixo ignorado).</summary>
+        /// <summary>Accepts "2.1.0", "v2.1.0", "2.1.0.0", "v2.2.0-beta.1" (suffix ignored).</summary>
         public static bool TryParse(string text, out Version version)
         {
             version = null;
@@ -124,8 +124,8 @@ namespace WinAutoRepair.Core
         private static readonly Regex HexSha256 = new Regex("^[0-9A-Fa-f]{64}$", RegexOptions.CultureInvariant);
 
         /// <summary>
-        /// Lê formatos "sha256sum" ("HASH  nome" / "HASH *nome") e arquivos .sha256 com apenas o hash.
-        /// Retorna o hash (hex maiúsculo) do arquivo pedido ou null.
+        /// Reads "sha256sum" formats ("HASH  name" / "HASH *name") and .sha256 files containing only the hash.
+        /// Returns the hash (uppercase hex) of the requested file, or null.
         /// </summary>
         public static string FindHash(string content, string fileName)
         {
@@ -165,7 +165,7 @@ namespace WinAutoRepair.Core
         }
     }
 
-    /// <summary>Resolve qual pacote MSI deve ser instalado conforme a política de autoatualização.</summary>
+    /// <summary>Resolves which MSI package to install according to the self-update policy.</summary>
     public static class UpdateFeedResolver
     {
         private static readonly Regex RepoPattern = new Regex(@"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", RegexOptions.CultureInvariant);
@@ -197,8 +197,8 @@ namespace WinAutoRepair.Core
         {
             string repo = GetGitHubRepository(policy);
 
-            // 1) Manifesto publicado como ativo da release (github.com/.../releases/latest/download/...):
-            //    NÃO consome a cota de 60 req/h por IP da API anônima do GitHub — essencial para frotas atrás de NAT.
+            // 1) Manifest published as a release asset (github.com/.../releases/latest/download/...):
+            //    does NOT consume the anonymous GitHub API quota of 60 req/h per IP — essential for fleets behind NAT.
             if (policy.Channel != SelfUpdateChannel.Prerelease || !string.IsNullOrWhiteSpace(policy.TargetVersion))
             {
                 var paths = new List<string>();
@@ -224,7 +224,7 @@ namespace WinAutoRepair.Core
                 }
             }
 
-            // 2) Alternativa: API de Releases (pré-lançamentos ou releases antigas sem manifesto)
+            // 2) Fallback: Releases API (prereleases or older releases without a manifest)
             string api = "https://api.github.com/repos/" + repo + "/releases";
             object release;
 
@@ -234,7 +234,7 @@ namespace WinAutoRepair.Core
                 release = TryGetJson(transport, api + "/tags/v" + v, policy.ProxyUrl, ct)
                           ?? TryGetJson(transport, api + "/tags/" + v, policy.ProxyUrl, ct);
                 if (release == null)
-                    throw new InvalidOperationException($"Versão fixada {v} não encontrada nas Releases de {repo}.");
+                    throw new InvalidOperationException($"Pinned version {v} not found in the Releases of {repo}.");
             }
             else if (policy.Channel == SelfUpdateChannel.Prerelease)
             {
@@ -244,7 +244,7 @@ namespace WinAutoRepair.Core
                     .OrderByDescending(r => UpdateVersion.TryParse(MiniJson.GetString(r, "tag_name"), out Version rv) ? rv : new Version(0, 0))
                     .FirstOrDefault();
                 if (release == null)
-                    throw new InvalidOperationException($"Nenhuma release com {WarConstants.MsiAssetName} encontrada em {repo}.");
+                    throw new InvalidOperationException($"No release containing {WarConstants.MsiAssetName} found in {repo}.");
             }
             else
             {
@@ -253,11 +253,11 @@ namespace WinAutoRepair.Core
 
             string tag = MiniJson.GetString(release, "tag_name");
             if (!UpdateVersion.TryParse(tag, out _))
-                throw new InvalidOperationException($"Tag de release inválida em {repo}: '{tag}'.");
+                throw new InvalidOperationException($"Invalid release tag in {repo}: '{tag}'.");
 
             string msiUrl = FindAsset(release, WarConstants.MsiAssetName);
             if (string.IsNullOrEmpty(msiUrl))
-                throw new InvalidOperationException($"A release {tag} de {repo} não contém o ativo {WarConstants.MsiAssetName}.");
+                throw new InvalidOperationException($"Release {tag} of {repo} does not contain the asset {WarConstants.MsiAssetName}.");
 
             string sumsUrl = FindAsset(release, WarConstants.ChecksumAssetName);
             string expected = null;
@@ -282,7 +282,7 @@ namespace WinAutoRepair.Core
             if (pathOnly.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
             {
                 UpdateCandidate fromManifest = ParseManifest(transport.GetText(url, policy.ProxyUrl, ct), url);
-                fromManifest.Origin = "manifesto " + url;
+                fromManifest.Origin = "manifest " + url;
                 return fromManifest;
             }
 
@@ -299,7 +299,7 @@ namespace WinAutoRepair.Core
         {
             string path = Environment.ExpandEnvironmentVariables((policy.Source ?? string.Empty).Trim());
             if (string.IsNullOrEmpty(path) || !(path.StartsWith(@"\\", StringComparison.Ordinal) || Path.IsPathRooted(path)))
-                throw new InvalidOperationException("Origem de compartilhamento inválida: informe um caminho UNC (\\\\servidor\\share\\WinAutoRepair.msi) ou uma pasta.");
+                throw new InvalidOperationException("Invalid file share source: provide a UNC path (\\\\server\\share\\WinAutoRepair.msi) or a folder.");
             if (!path.EndsWith(".msi", StringComparison.OrdinalIgnoreCase))
                 path = Path.Combine(path, WarConstants.MsiAssetName);
 
@@ -308,13 +308,13 @@ namespace WinAutoRepair.Core
                 Version = null,
                 PackageLocation = path,
                 ExpectedSha256 = FindSiblingHash(path, transport, policy.ProxyUrl, ct),
-                Origin = "compartilhamento " + path
+                Origin = "file share " + path
             };
         }
 
         /// <summary>
-        /// Manifesto de atualização: { "version": "2.1.1", "url": "https://.../WinAutoRepair.msi", "sha256": "&lt;64 hex&gt;" }.
-        /// "url" pode ser relativa ao próprio manifesto.
+        /// Update manifest: { "version": "2.1.1", "url": "https://.../WinAutoRepair.msi", "sha256": "&lt;64 hex&gt;" }.
+        /// "url" may be relative to the manifest itself.
         /// </summary>
         public static UpdateCandidate ParseManifest(string json, string manifestUrl)
         {
@@ -323,9 +323,9 @@ namespace WinAutoRepair.Core
             string pkgUrl = MiniJson.GetString(manifest, "url");
             string sha = (MiniJson.GetString(manifest, "sha256") ?? string.Empty).Trim().ToUpperInvariant();
             if (!UpdateVersion.TryParse(version, out _))
-                throw new InvalidOperationException("Manifesto de atualização sem 'version' válida.");
+                throw new InvalidOperationException("Update manifest has no valid 'version'.");
             if (string.IsNullOrWhiteSpace(pkgUrl))
-                throw new InvalidOperationException("Manifesto de atualização sem 'url'.");
+                throw new InvalidOperationException("Update manifest has no 'url'.");
             pkgUrl = new Uri(new Uri(manifestUrl), pkgUrl).ToString();
             EnsureHttps(pkgUrl);
             return new UpdateCandidate
@@ -333,7 +333,7 @@ namespace WinAutoRepair.Core
                 Version = UpdateVersion.Normalize(version),
                 PackageLocation = pkgUrl,
                 ExpectedSha256 = ChecksumFile.IsValidSha256(sha) ? sha : null,
-                Origin = "manifesto " + manifestUrl
+                Origin = "manifest " + manifestUrl
             };
         }
 
@@ -376,7 +376,7 @@ namespace WinAutoRepair.Core
         public static void EnsureHttps(string url)
         {
             if (!Uri.TryCreate(url, UriKind.Absolute, out Uri u) || !string.Equals(u.Scheme, "https", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException($"Somente URLs HTTPS são aceitas para atualização (recebido: '{url}').");
+                throw new InvalidOperationException($"Only HTTPS URLs are accepted for updates (received: '{url}').");
         }
     }
 
@@ -439,7 +439,7 @@ namespace WinAutoRepair.Core
             state.SetInt(K_ManualRequest, 1);
         }
 
-        /// <summary>Chamado no início do serviço: confirma (ou reprova) uma atualização disparada pela versão anterior.</summary>
+        /// <summary>Called at service start: confirms (or fails) an update triggered by the previous version.</summary>
         public void ReconcileAfterStart()
         {
             string target = _state.GetString(K_InProgress, "");
@@ -448,7 +448,7 @@ namespace WinAutoRepair.Core
             string from = _state.GetString(K_FromVersion, "?");
             if (UpdateVersion.Compare(CurrentVersion, target) >= 0)
             {
-                string msg = $"Autoatualização concluída: {from} -> {CurrentVersion}.";
+                string msg = $"Self-update completed: {from} -> {CurrentVersion}.";
                 _log.Write("SelfUpdate", msg);
                 _log.WriteEvent(1031, "WinAutoRepair: " + msg, EventLogEntryType.Information);
                 SetResult("Updated", msg);
@@ -460,10 +460,10 @@ namespace WinAutoRepair.Core
                 return;
             }
 
-            FailInstall(target, ReadMsiexecStatus() ?? "o serviço reiniciou na versão anterior (o Windows Installer reverteu a instalação)");
+            FailInstall(target, ReadMsiexecStatus() ?? "the service restarted on the previous version (Windows Installer rolled back the installation)");
         }
 
-        /// <summary>Acompanha o msiexec iniciado por esta instância (ex.: 1618 = outra instalação em andamento).</summary>
+        /// <summary>Monitors the msiexec process started by this instance (e.g. 1618 = another installation in progress).</summary>
         public void Poll()
         {
             string target = _state.GetString(K_InProgress, "");
@@ -475,23 +475,23 @@ namespace WinAutoRepair.Core
                 _activeInstall = null;
                 if (code == 1618)
                 {
-                    // Outra instalação MSI em andamento (Windows Update, Intune...): tenta de novo mais tarde sem penalizar a versão
-                    _log.Write("SelfUpdate", "Windows Installer ocupado (1618). Nova tentativa de autoatualização em 30 minutos.", WarLogSeverity.Warning);
+                    // Another MSI installation in progress (Windows Update, Intune...): retry later without penalizing the version
+                    _log.Write("SelfUpdate", "Windows Installer busy (1618). Retrying self-update in 30 minutes.", WarLogSeverity.Warning);
                     _state.SetUtcDate(K_RetryAfter, _inspector.UtcNow.AddMinutes(30));
-                    SetResult("Deferred", "Windows Installer ocupado por outra instalação (1618).");
+                    SetResult("Deferred", "Windows Installer busy with another installation (1618).");
                     ClearInProgress();
                     return;
                 }
                 if (code != 0 && code != 3010 && code != 1641)
                 {
-                    FailInstall(target, $"msiexec terminou com código {code}");
+                    FailInstall(target, $"msiexec exited with code {code}");
                     return;
                 }
             }
 
             DateTime? since = _state.GetUtcDate(K_InProgressSince);
             if (since.HasValue && _inspector.UtcNow - since.Value > InstallWatchdog)
-                FailInstall(target, "tempo limite de 45 minutos sem confirmação da nova versão");
+                FailInstall(target, "45-minute timeout without confirmation of the new version");
         }
 
         public bool IsInstallInProgress(out string targetVersion)
@@ -517,11 +517,11 @@ namespace WinAutoRepair.Core
             string prev = _state.GetString(K_Fingerprint, "");
             if (!string.Equals(fp, prev, StringComparison.Ordinal))
             {
-                // Mesmo comportamento da manutenção: mudar a agenda não dispara execução retroativa imediata
+                // Same behavior as maintenance: changing the schedule does not trigger an immediate retroactive run
                 DateTime? baseline = ScheduleCalculator.GetLastOccurrence(su.Schedule, localNow);
                 if (baseline.HasValue) AdvanceCovered(baseline.Value.ToUniversalTime());
                 _state.SetString(K_Fingerprint, fp);
-                _log.Write("SelfUpdate", $"Agenda de autoatualização: {ScheduleCalculator.DescribeSchedule(su.Schedule)} (modo {su.Mode}, origem {DescribeSource(su)}).");
+                _log.Write("SelfUpdate", $"Self-update schedule: {ScheduleCalculator.DescribeSchedule(su.Schedule)} (mode {su.Mode}, source {DescribeSource(su)}).");
             }
 
             DateTime? lastOccLocal = ScheduleCalculator.GetLastOccurrence(su.Schedule, localNow);
@@ -541,14 +541,14 @@ namespace WinAutoRepair.Core
             bool onTime = (localNow - dueLocal).TotalMinutes <= 60.0;
             if (!onTime && !su.CatchUpIfMissed)
             {
-                _log.Write("SelfUpdate", $"Janela de autoatualização de {lastOccLocal.Value:yyyy-MM-dd HH:mm} perdida e recuperação desativada. Aguardando a próxima.", WarLogSeverity.Warning);
+                _log.Write("SelfUpdate", $"Self-update window of {lastOccLocal.Value:yyyy-MM-dd HH:mm} missed and catch-up disabled. Waiting for the next one.", WarLogSeverity.Warning);
                 AdvanceCovered(lastOccUtc);
                 return null;
             }
 
             if (!onTime)
             {
-                DateTime readyAt = _inspector.BootTimeUtc.AddMinutes(Math.Max(0, policy.Resilience.BootDelayMinutes));
+                DateTime readyAt = _inspector.BootTimeUtc.AddMinutes(EngineDefaults.BootDelayMinutes);
                 if (utcNow < readyAt) return null;
             }
 
@@ -561,7 +561,7 @@ namespace WinAutoRepair.Core
             }
             if (su.DeferOnMeteredNetwork && _inspector.IsMeteredNetwork())
             {
-                RecordDeferral("conexão tarifada (rede limitada/celular) — aguardando rede sem custo");
+                RecordDeferral("metered network (limited/cellular connection) — waiting for an unmetered network");
                 return null;
             }
 
@@ -577,7 +577,7 @@ namespace WinAutoRepair.Core
             if (manual) _state.DeleteValue(K_ManualRequest);
             _state.DeleteValue(K_Deferred);
             _state.SetUtcDate(K_LastCheck, _inspector.UtcNow);
-            _log.Write("SelfUpdate", $"Verificando atualização do agente (motivo: {plan?.Reason ?? "Manual"}, versão atual {CurrentVersion}, origem {result.Source}).");
+            _log.Write("SelfUpdate", $"Checking for agent update (reason: {plan?.Reason ?? "Manual"}, current version {CurrentVersion}, source {result.Source}).");
 
             string pkgPath = null;
             try
@@ -597,35 +597,35 @@ namespace WinAutoRepair.Core
                 _transport.DownloadFile(candidate.PackageLocation, pkgPath, su.ProxyUrl, WarConstants.MaxUpdatePackageBytes, ct);
                 ct.ThrowIfCancellationRequested();
 
-                // ---- Integridade: SHA-256 e/ou Authenticode --------------------------------
+                // ---- Integrity: SHA-256 and/or Authenticode --------------------------------
                 string actual = ChecksumFile.ComputeFileSha256(pkgPath);
                 string expected = ChecksumFile.IsValidSha256(su.ExpectedSha256) ? su.ExpectedSha256 : candidate.ExpectedSha256;
                 if (!string.IsNullOrEmpty(expected) && !string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
-                    throw new SecurityException($"SHA-256 divergente (esperado {expected}, obtido {actual}).");
+                    throw new SecurityException($"SHA-256 mismatch (expected {expected}, got {actual}).");
 
                 SignatureInfo sig = null;
-                // Thumbprint fixado implica assinatura obrigatória, mesmo com hash válido.
+                // A pinned thumbprint implies a mandatory signature, even with a valid hash.
                 bool signatureMandatory = su.RequireSignature || !string.IsNullOrEmpty(su.SignerThumbprint);
                 if (signatureMandatory || string.IsNullOrEmpty(expected))
                 {
-                    sig = _verifier.VerifySignature(pkgPath) ?? new SignatureInfo { IsValid = false, Error = "verificação indisponível" };
+                    sig = _verifier.VerifySignature(pkgPath) ?? new SignatureInfo { IsValid = false, Error = "verification unavailable" };
                     if (signatureMandatory && !sig.IsValid)
-                        throw new SecurityException("assinatura Authenticode inválida ou ausente: " + (sig.Error ?? "desconhecido"));
+                        throw new SecurityException("Authenticode signature invalid or missing: " + (sig.Error ?? "unknown"));
                     if (!string.IsNullOrEmpty(su.SignerThumbprint) &&
                         !string.Equals(su.SignerThumbprint, sig.Thumbprint ?? "", StringComparison.OrdinalIgnoreCase))
-                        throw new SecurityException($"certificado do assinante ({sig.Thumbprint ?? "nenhum"}) difere do thumbprint exigido.");
+                        throw new SecurityException($"signer certificate ({sig.Thumbprint ?? "none"}) does not match the required thumbprint.");
                     if (string.IsNullOrEmpty(expected) && !sig.IsValid)
-                        throw new SecurityException("sem evidência de integridade: publique SHA256SUMS.txt (ou .sha256) ao lado do MSI, informe o SHA-256 na política ou assine o pacote.");
+                        throw new SecurityException("no integrity evidence: publish SHA256SUMS.txt (or .sha256) next to the MSI, provide the SHA-256 in the policy, or sign the package.");
                 }
 
-                // ---- Identidade do pacote ----------------------------------------------------
+                // ---- Package identity ----------------------------------------------------
                 MsiPackageInfo info = _verifier.ReadMsi(pkgPath);
                 if (info == null || !string.Equals(NormalizeGuid(info.UpgradeCode), NormalizeGuid(WarConstants.MsiUpgradeCode), StringComparison.OrdinalIgnoreCase))
-                    throw new SecurityException($"o pacote não é o WinAutoRepair (UpgradeCode {info?.UpgradeCode ?? "ausente"}).");
+                    throw new SecurityException($"the package is not WinAutoRepair (UpgradeCode {info?.UpgradeCode ?? "missing"}).");
                 if (!UpdateVersion.TryParse(info.ProductVersion, out _))
-                    throw new InvalidOperationException($"ProductVersion inválida no MSI: '{info.ProductVersion}'.");
+                    throw new InvalidOperationException($"Invalid ProductVersion in the MSI: '{info.ProductVersion}'.");
                 if (candidate.Version != null && UpdateVersion.Compare(info.ProductVersion, candidate.Version) != 0)
-                    throw new SecurityException($"ProductVersion do MSI ({info.ProductVersion}) difere da versão anunciada ({candidate.Version}).");
+                    throw new SecurityException($"MSI ProductVersion ({info.ProductVersion}) differs from the advertised version ({candidate.Version}).");
 
                 string pkgVersion = UpdateVersion.Normalize(info.ProductVersion);
                 if (!IsAcceptable(pkgVersion, su, result))
@@ -640,36 +640,36 @@ namespace WinAutoRepair.Core
                 {
                     TryDelete(pkgPath);
                     result.AvailableVersion = pkgVersion;
-                    result.Detail = $"Versão {pkgVersion} falhou {MaxFailuresPerVersion} vezes neste dispositivo; ignorada até sair uma versão mais nova (ou execute 'WinAutoRepair.exe update --now').";
+                    result.Detail = $"Version {pkgVersion} failed {MaxFailuresPerVersion} times on this device; skipped until a newer version is released (or run 'WinAutoRepair.exe update --now').";
                     _log.Write("SelfUpdate", result.Detail, WarLogSeverity.Warning);
                     return Finish(result, plan, "Skipped");
                 }
 
                 result.AvailableVersion = pkgVersion;
                 _state.SetString(K_Available, pkgVersion);
-                string integrity = !string.IsNullOrEmpty(expected) ? "SHA-256 conferido" : "assinatura Authenticode válida";
-                if (sig != null && sig.IsValid && !string.IsNullOrEmpty(expected)) integrity += " + assinatura válida";
+                string integrity = !string.IsNullOrEmpty(expected) ? "SHA-256 verified" : "valid Authenticode signature";
+                if (sig != null && sig.IsValid && !string.IsNullOrEmpty(expected)) integrity += " + valid signature";
 
                 if (checkOnly || su.Mode == SelfUpdateMode.NotifyOnly)
                 {
-                    result.Detail = $"Atualização disponível: {CurrentVersion} -> {pkgVersion} ({candidate.Origin}; {integrity}).";
+                    result.Detail = $"Update available: {CurrentVersion} -> {pkgVersion} ({candidate.Origin}; {integrity}).";
                     _log.Write("SelfUpdate", result.Detail, WarLogSeverity.Warning);
                     _log.WriteEvent(1030, "WinAutoRepair: " + result.Detail, EventLogEntryType.Information);
                     TryDelete(pkgPath);
                     return Finish(result, plan, "UpdateAvailable", coverOccurrence: !checkOnly);
                 }
 
-                // ---- Instalação ---------------------------------------------------------------
+                // ---- Installation ---------------------------------------------------------------
                 _state.SetString(K_InProgress, pkgVersion);
                 _state.SetString(K_FromVersion, CurrentVersion);
                 _state.SetUtcDate(K_InProgressSince, _inspector.UtcNow);
                 _state.DeleteValue(K_RetryAfter);
                 _state.DeleteValue(K_RetryCount);
-                // A janela NÃO é marcada como coberta aqui: após reiniciar, a nova versão confirma "UpToDate" e cobre;
-                // se o MSI falhar, FailInstall agenda nova tentativa (máx. 2 por versão).
+                // The window is NOT marked as covered here: after the restart, the new version confirms "UpToDate" and covers it;
+                // if the MSI fails, FailInstall schedules a retry (max. 2 per version).
 
                 string msiLog = Path.Combine(_log.LogDirectory ?? updatesDir, WarConstants.SelfUpdateMsiLogFileName);
-                result.Detail = $"Instalando {pkgVersion} ({candidate.Origin}; {integrity}). O serviço será reiniciado pelo Windows Installer.";
+                result.Detail = $"Installing {pkgVersion} ({candidate.Origin}; {integrity}). The service will be restarted by Windows Installer.";
                 _log.Write("SelfUpdate", result.Detail);
                 _log.WriteEvent(1032, "WinAutoRepair: " + result.Detail, EventLogEntryType.Information);
                 SetResult("Installing", result.Detail);
@@ -682,30 +682,30 @@ namespace WinAutoRepair.Core
             {
                 TryDelete(pkgPath);
                 result.Outcome = "Deferred";
-                result.Detail = "Verificação de atualização cancelada (parada do serviço ou desligamento).";
+                result.Detail = "Update check canceled (service stop or shutdown).";
                 return result;
             }
             catch (SecurityException sex)
             {
-                // Falha de confiança: não insiste até a próxima janela agendada
+                // Trust failure: do not retry until the next scheduled window
                 TryDelete(pkgPath);
-                result.Detail = "Pacote de atualização REJEITADO: " + sex.Message;
+                result.Detail = "Update package REJECTED: " + sex.Message;
                 _log.Write("SelfUpdate", result.Detail, WarLogSeverity.Error);
                 _log.WriteEvent(1034, "WinAutoRepair: " + result.Detail, EventLogEntryType.Error);
                 return Finish(result, plan, "Failed");
             }
             catch (Exception ex)
             {
-                // Falha transitória (rede, proxy, GitHub fora do ar...): até 3 novas tentativas a cada 60 min
+                // Transient failure (network, proxy, GitHub outage...): up to 3 retries, every 60 min
                 TryDelete(pkgPath);
                 ClearInProgressIfLaunchFailed();
                 int retries = _state.GetInt(K_RetryCount, 0) + 1;
-                result.Detail = $"Falha ao verificar/baixar a atualização: {ex.Message}";
+                result.Detail = $"Failed to check/download the update: {ex.Message}";
                 if (!manual && retries < MaxTransientRetries)
                 {
                     _state.SetInt(K_RetryCount, retries);
                     _state.SetUtcDate(K_RetryAfter, _inspector.UtcNow.Add(RetryBackoff));
-                    result.Detail += $" Nova tentativa em {RetryBackoff.TotalMinutes:0} min ({retries}/{MaxTransientRetries - 1}).";
+                    result.Detail += $" Retrying in {RetryBackoff.TotalMinutes:0} min ({retries}/{MaxTransientRetries - 1}).";
                     _log.Write("SelfUpdate", result.Detail, WarLogSeverity.Warning);
                     SetResult("Failed", result.Detail);
                     result.Outcome = "Failed";
@@ -724,8 +724,8 @@ namespace WinAutoRepair.Core
                 case SelfUpdateSourceType.HttpsUrl: return "HTTPS " + su.Source;
                 case SelfUpdateSourceType.FileShare: return "UNC " + su.Source;
                 default:
-                    return $"GitHub {UpdateFeedResolver.GetGitHubRepository(su)} ({(su.Channel == SelfUpdateChannel.Prerelease ? "pré-lançamento" : "estável")}"
-                           + (string.IsNullOrWhiteSpace(su.TargetVersion) ? ")" : $", fixada em {UpdateVersion.Normalize(su.TargetVersion)})");
+                    return $"GitHub {UpdateFeedResolver.GetGitHubRepository(su)} ({(su.Channel == SelfUpdateChannel.Prerelease ? "prerelease" : "stable")}"
+                           + (string.IsNullOrWhiteSpace(su.TargetVersion) ? ")" : $", pinned to {UpdateVersion.Normalize(su.TargetVersion)})");
             }
         }
 
@@ -755,15 +755,15 @@ namespace WinAutoRepair.Core
         {
             if (!string.IsNullOrWhiteSpace(su.TargetVersion) && UpdateVersion.Compare(version, su.TargetVersion) != 0)
             {
-                result.Detail = $"Versão fixada na política ({UpdateVersion.Normalize(su.TargetVersion)}) difere da encontrada ({version}).";
+                result.Detail = $"Version pinned in policy ({UpdateVersion.Normalize(su.TargetVersion)}) differs from the one found ({version}).";
                 return false;
             }
             if (UpdateVersion.Compare(version, CurrentVersion) <= 0)
             {
                 result.AvailableVersion = version;
                 result.Detail = UpdateVersion.Compare(version, CurrentVersion) < 0
-                    ? $"Versão da origem ({version}) é anterior à instalada ({CurrentVersion}); downgrade não é suportado pelo MSI."
-                    : $"Agente já está na versão mais recente ({CurrentVersion}).";
+                    ? $"Source version ({version}) is older than the installed one ({CurrentVersion}); downgrade is not supported by the MSI."
+                    : $"Agent is already on the latest version ({CurrentVersion}).";
                 return false;
             }
             return true;
@@ -791,7 +791,7 @@ namespace WinAutoRepair.Core
                 : 1;
             _state.SetString(K_FailedVersion, target);
             _state.SetInt(K_FailedCount, count);
-            string msg = $"Autoatualização para {target} falhou ({why}). Versão em uso: {CurrentVersion}. Log: {WarConstants.SelfUpdateMsiLogFileName}.";
+            string msg = $"Self-update to {target} failed ({why}). Running version: {CurrentVersion}. Log: {WarConstants.SelfUpdateMsiLogFileName}.";
             _log.Write("SelfUpdate", msg, WarLogSeverity.Error);
             _log.WriteEvent(1033, "WinAutoRepair: " + msg, EventLogEntryType.Error);
             SetResult("Failed", msg);
@@ -823,7 +823,7 @@ namespace WinAutoRepair.Core
             string prev = _state.GetString(K_Deferred, "");
             _state.SetString(K_Deferred, $"{_inspector.LocalNow:yyyy-MM-dd HH:mm} - {reason}");
             if (!prev.EndsWith(reason, StringComparison.Ordinal))
-                _log.Write("SelfUpdate", $"Autoatualização adiada: {reason}.");
+                _log.Write("SelfUpdate", $"Self-update deferred: {reason}.");
         }
 
         private void AdvanceCovered(DateTime occurrenceUtc)
@@ -843,7 +843,7 @@ namespace WinAutoRepair.Core
                 byte[] raw = File.ReadAllBytes(path);
                 string text = raw.Length > 1 && raw[0] == 0xFF && raw[1] == 0xFE ? Encoding.Unicode.GetString(raw) : Encoding.Default.GetString(raw);
                 Match m = Regex.Match(text, @"(?:success or error status|status de sucesso ou erro|estado de êxito o error)\D{0,4}(\d+)", RegexOptions.IgnoreCase | RegexOptions.RightToLeft);
-                return m.Success ? $"Windows Installer retornou {m.Groups[1].Value}" : null;
+                return m.Success ? $"Windows Installer returned {m.Groups[1].Value}" : null;
             }
             catch
             {

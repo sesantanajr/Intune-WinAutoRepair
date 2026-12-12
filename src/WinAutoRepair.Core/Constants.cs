@@ -3,26 +3,29 @@ using System.Collections.Generic;
 
 namespace WinAutoRepair.Core
 {
-    public sealed class CleanmgrCategoryDef
+    /// <summary>Cleanup groups exposed by the "Disk cleanup" policy (one checkbox each).</summary>
+    public enum CleanupGroup
     {
-        public string Id { get; }
-        public bool DefaultEnabled { get; }
-        public string[] RegistryHandlers { get; }
-
-        public CleanmgrCategoryDef(string id, bool defaultEnabled, params string[] registryHandlers)
-        {
-            Id = id;
-            DefaultEnabled = defaultEnabled;
-            RegistryHandlers = registryHandlers;
-        }
+        TempFiles,
+        BrowserCaches,
+        WindowsUpdateFiles,
+        ErrorReportsAndLogs,
+        SystemCaches,
+        RecycleBin,
+        PreviousWindowsInstallation,
+        DriverPackages
     }
 
     public static class WarConstants
     {
-        public const string Version = "2.1.0";
+        /// <summary>Product version (Major.Minor.Patch), from the assembly file version set by Directory.Build.props.</summary>
+        public static readonly string Version = ReadProductVersion();
         public const string ServiceName = "WinAutoRepair";
         public const string ServiceDisplayName = "WinAutoRepair Maintenance Agent";
-        public const string ServiceDescription = "Executa reparo automático de integridade do Windows (DISM e SFC) e Limpeza de Disco silenciosa (cleanmgr) no contexto SYSTEM conforme políticas ADMX/ADML (Microsoft Intune e GPO).";
+        public const string ProductUrl = "https://github.com/sesantanajr/Intune-WinAutoRepair";
+
+        /// <summary>Windows 11 24H2 / Windows Server 2025.</summary>
+        public const int MinimumWindowsBuild = 26100;
 
         public const string PolicyRootKey = @"SOFTWARE\Policies\WinAutoRepair";
         public const string StateRootKey = @"SOFTWARE\WinAutoRepair";
@@ -33,6 +36,8 @@ namespace WinAutoRepair.Core
         public const string DismLogFileName = "WinAutoRepair-DISM.log";
         public const string SfcLogFileName = "WinAutoRepair-SFC.log";
         public const string SummaryJsonFileName = "WinAutoRepair-Summary.json";
+        public const int MaxLogSizeMB = 5;
+        public const int MaxLogArchives = 4;
 
         public const int SageSetNumber = 4242;
         public const string SageSetFlagName = "StateFlags4242";
@@ -45,7 +50,7 @@ namespace WinAutoRepair.Core
         public const int ServiceControlReloadPolicy = 129;
         public const int ServiceControlCheckUpdate = 130;
 
-        // Autoatualização do agente (MSI)
+        // Self-update
         public const string DefaultGitHubRepository = "sesantanajr/Intune-WinAutoRepair";
         public const string MsiAssetName = "WinAutoRepair.msi";
         public const string ChecksumAssetName = "SHA256SUMS.txt";
@@ -54,59 +59,86 @@ namespace WinAutoRepair.Core
         public const long MaxUpdatePackageBytes = 100L * 1024L * 1024L;
         public const string ProductDataDir = @"%ProgramData%\WinAutoRepair";
 
-        // UpgradeCode fixo do MSI para suportar MajorUpgrade transacional no Intune e GPO
+        // Windows Installer (fixed for every version: MajorUpgrade)
         public const string MsiUpgradeCode = "7E6A94D8-4C3B-49A2-9E15-8D2B1F54C201";
 
-        public static readonly IReadOnlyList<CleanmgrCategoryDef> CleanmgrCatalog = new List<CleanmgrCategoryDef>
+        // Uninstall protection
+        public const string UninstallProtectionKey = "UninstallProtection";
+        public const string PasswordHashPrefix = "sha256:";
+
+        /// <summary>
+        /// Disk Cleanup (cleanmgr) handlers driven by each cleanup group. Handlers that do not exist on a
+        /// given build are ignored. Per-user caches, the Recycle Bin and thumbnails are cleaned natively for
+        /// every profile (cleanmgr running as SYSTEM only sees the SYSTEM profile).
+        /// </summary>
+        public static readonly IReadOnlyDictionary<CleanupGroup, string[]> CleanmgrHandlers = new Dictionary<CleanupGroup, string[]>
         {
-            new CleanmgrCategoryDef("TemporarySetupFiles", true, "Temporary Setup Files"),
-            new CleanmgrCategoryDef("DownloadedProgramFiles", true, "Downloaded Program Files"),
-            new CleanmgrCategoryDef("InternetCacheFiles", true, "Internet Cache Files"),
-            new CleanmgrCategoryDef("WindowsErrorReporting", true,
-                "Windows Error Reporting Files",
-                "Windows Error Reporting Archive Files",
-                "Windows Error Reporting Queue Files",
-                "Windows Error Reporting System Archive Files",
-                "Windows Error Reporting System Queue Files",
-                "Windows Error Reporting Temp Files"),
-            new CleanmgrCategoryDef("DeliveryOptimization", true, "Delivery Optimization Files"),
-            new CleanmgrCategoryDef("TemporaryFiles", true, "Temporary Files"),
-            new CleanmgrCategoryDef("ThumbnailCache", true, "Thumbnail Cache"),
-            new CleanmgrCategoryDef("DirectXShaderCache", true, "D3D Shader Cache"),
-            new CleanmgrCategoryDef("WindowsDefender", true, "Windows Defender"),
-            new CleanmgrCategoryDef("SetupLogFiles", true, "Setup Log Files", "Windows Upgrade Log Files"),
-            new CleanmgrCategoryDef("MemoryDumps", true, "System error memory dump files", "System error minidump files"),
-            new CleanmgrCategoryDef("OldChkDskFiles", true, "Old ChkDsk Files"),
-            new CleanmgrCategoryDef("RetailDemo", true, "RetailDemo Offline Content"),
-            new CleanmgrCategoryDef("ActiveSetupTemp", true, "Active Setup Temp Folders"),
-            new CleanmgrCategoryDef("BranchCache", true, "BranchCache"),
-            new CleanmgrCategoryDef("FeedbackHub", true, "Feedback Hub Archive log files"),
-            new CleanmgrCategoryDef("DiagnosticDataViewer", true, "Diagnostic Data Viewer database files"),
-            new CleanmgrCategoryDef("OfflinePages", true, "Offline Pages Files"),
-            new CleanmgrCategoryDef("TemporarySyncFiles", true, "Temporary Sync Files"),
-            new CleanmgrCategoryDef("ContentIndexer", false, "Content Indexer Cleaner"),
-            new CleanmgrCategoryDef("UpdateCleanup", true, "Update Cleanup"),
-            new CleanmgrCategoryDef("RecycleBin", false, "Recycle Bin"),
-            new CleanmgrCategoryDef("DeviceDriverPackages", false, "Device Driver Packages"),
-            new CleanmgrCategoryDef("LanguagePacks", false, "Language Pack"),
-            new CleanmgrCategoryDef("UserFileVersions", false, "User file versions"),
-            new CleanmgrCategoryDef("UpgradeDiscardedFiles", false, "Upgrade Discarded Files"),
-            new CleanmgrCategoryDef("WindowsESDFiles", false, "Windows ESD installation files"),
-            new CleanmgrCategoryDef("PreviousInstallations", false, "Previous Installations")
+            [CleanupGroup.TempFiles] = new[]
+            {
+                "Temporary Files", "Temporary Setup Files", "Active Setup Temp Folders", "Old ChkDsk Files",
+                "Temporary Sync Files", "Downloaded Program Files"
+            },
+            [CleanupGroup.BrowserCaches] = new[] { "Internet Cache Files", "Offline Pages Files" },
+            [CleanupGroup.WindowsUpdateFiles] = new[] { "Delivery Optimization Files", "BranchCache" },
+            [CleanupGroup.ErrorReportsAndLogs] = new[]
+            {
+                "Windows Error Reporting Files", "System error memory dump files", "System error minidump files",
+                "Setup Log Files", "Windows Upgrade Log Files", "Feedback Hub Archive log files",
+                "Diagnostic Data Viewer database files"
+            },
+            [CleanupGroup.SystemCaches] = new[] { "D3D Shader Cache", "Windows Defender", "RetailDemo Offline Content" },
+            [CleanupGroup.RecycleBin] = new string[0],
+            [CleanupGroup.PreviousWindowsInstallation] = new[]
+            {
+                "Previous Installations", "Upgrade Discarded Files", "Windows ESD installation files"
+            },
+            [CleanupGroup.DriverPackages] = new[] { "Device Driver Packages" }
         };
+
+        private static string ReadProductVersion()
+        {
+            try
+            {
+                var attr = (System.Reflection.AssemblyFileVersionAttribute)Attribute.GetCustomAttribute(
+                    typeof(WarConstants).Assembly, typeof(System.Reflection.AssemblyFileVersionAttribute));
+                if (attr != null && System.Version.TryParse(attr.Version, out System.Version v))
+                    return $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}";
+            }
+            catch { }
+            return "0.0.0";
+        }
 
         public static readonly IReadOnlyDictionary<string, string> DismErrorHints = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
-            ["0x800F081F"] = "Arquivos de origem não encontrados. Configure /Source na política do DISM ou libere acesso ao Windows Update.",
-            ["0x800F0906"] = "Falha ao baixar arquivos de origem. Verifique conectividade com Windows Update/WSUS ou configure /Source.",
-            ["0x800F0907"] = "Download bloqueado por política de grupo. Configure /Source na política do DISM.",
-            ["0x800F0950"] = "Falha ao obter arquivos de reparo sob demanda.",
-            ["0x800F0954"] = "Falha ao contatar WSUS/Windows Update para reparo de componentes.",
-            ["0x800F082F"] = "Operação de manutenção pendente de reinicialização (CBS).",
-            ["0x800F0831"] = "Pacote referenciado ausente no repositório CBS; utilize fonte WIM da mesma build.",
-            ["0x80070005"] = "Acesso negado (requer execução como SYSTEM/Administrador).",
-            ["0x80070057"] = "Parâmetro inválido informado ao DISM.",
-            ["0x00000BC2"] = "Operação concluída com necessidade de reinicialização (3010)."
+            ["0x800F081F"] = "Repair source files not found: configure 'Repair source' (WIM/ESD of the same build) or allow Windows Update.",
+            ["0x800F0906"] = "Repair content could not be downloaded: check access to Windows Update or configure a local repair source.",
+            ["0x800F0907"] = "Download blocked by Group Policy/WSUS: enable 'Specify settings for optional component installation and component repair' or use a local repair source.",
+            ["0x800F0950"] = "Repair source unavailable for this feature/build.",
+            ["0x800F0954"] = "WSUS blocked the download: allow repair content from Windows Update or use a local repair source.",
+            ["0x800F082F"] = "A restart is pending (CBS_E_SOURCE_MISSING_FROM_PSF). Restart and run again.",
+            ["0x800F0831"] = "A required package is missing from the store: use a repair source of the exact build.",
+            ["0x80070005"] = "Access denied: the tool must run as SYSTEM or an elevated administrator.",
+            ["0x80070057"] = "Invalid parameter: check the repair source format (WIM:path:index or ESD:path:index).",
+            ["0x00000BC2"] = "Success, a restart is required to complete the operation (ERROR_SUCCESS_REBOOT_REQUIRED)."
         };
+    }
+
+    /// <summary>
+    /// Fixed engine settings. They used to be policies in 2.x; in 3.0 they are tuned defaults so administrators only
+    /// configure what matters day to day.
+    /// </summary>
+    public static class EngineDefaults
+    {
+        public const int CatchUpMaxAgeDays = 30;
+        public const int BootDelayMinutes = 5;
+        public const int MaxResumeAttempts = 3;
+        public const int MaxCycleMinutes = 480;
+        public const int DismTimeoutMinutes = 150;
+        public const int SfcTimeoutMinutes = 120;
+        public const int CleanmgrTimeoutMinutes = 60;
+        public const int ComponentCleanupTimeoutMinutes = 120;
+        public const int ComponentCleanupMinIntervalDays = 7;
+        public const int MinFreeSpaceForRepairMB = 1024;
+        public const int OnTimeToleranceMinutes = 20;
     }
 }

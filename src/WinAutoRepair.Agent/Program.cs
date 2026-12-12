@@ -55,6 +55,9 @@ namespace WinAutoRepair.Agent
                 case "update":
                     return RunUpdateCommand(args, jsonFlag);
 
+                case "uninstall-check":
+                    return RunUninstallCheck(args);
+
                 case "cleanup-uninstall":
                     return RunMsiUninstallCleanup();
 
@@ -69,7 +72,7 @@ namespace WinAutoRepair.Agent
                     return 0;
 
                 default:
-                    Console.Error.WriteLine($"Comando desconhecido: '{args[0]}'. Use 'WinAutoRepair.exe help'.");
+                    Console.Error.WriteLine($"Unknown command '{args[0]}'. Run 'WinAutoRepair.exe help'.");
                     return 2;
             }
         }
@@ -104,7 +107,7 @@ namespace WinAutoRepair.Agent
             var state = new RegistryStateStore();
             var inspector = new WindowsSystemInspector();
             var log = new CmTraceLogger(echoConsole: false);
-            log.Configure(policy.Logging, readOnly: true);
+            log.Configure(policy.Agent.VerboseLogging, readOnly: true);
 
             var orchestrator = new MaintenanceOrchestrator(state, inspector, new WindowsToolExecutor(log, inspector), log);
             AgentStatusReport report = orchestrator.BuildStatusReport(policy);
@@ -116,56 +119,57 @@ namespace WinAutoRepair.Agent
                 return 0;
             }
 
+            string line = new string('-', 72);
             Console.WriteLine($"WinAutoRepair Maintenance Agent v{report.Version}");
-            Console.WriteLine(new string('─', 72));
-            Console.WriteLine($"  Serviço Windows         : {report.ServiceName} ({report.ServiceStatus})");
-            Console.WriteLine($"  Política Habilitada     : {(report.AgentEnabled ? "Sim (Ativo)" : "Não (Standby)")}");
-            Console.WriteLine($"  Modo de Operação        : {report.OperationMode}");
-            Console.WriteLine($"  Calendário              : {report.Schedule}");
-            Console.WriteLine($"  Próxima Execução        : {report.NextScheduledRun}");
-            Console.WriteLine($"  Estado Atual            : {report.RunState}{(report.CurrentStep != "-" ? $" ({report.CurrentStep})" : "")}");
-            Console.WriteLine($"  Última Execução         : {report.LastRunStart} -> {report.LastRunEnd}");
-            Console.WriteLine($"  Último Motivo           : {report.LastRunReason}");
-            Console.WriteLine($"  Último Resultado        : {report.LastRunResult}");
-            Console.WriteLine($"  Último Resumo           : {report.LastRunSummary}");
-            Console.WriteLine($"  Espaço Liberado         : {report.LastRunFreedFormatted}");
-            Console.WriteLine($"  Último Sucesso          : {report.LastSuccess}");
-            Console.WriteLine($"  Última Janela Coberta   : {report.LastCoveredOccurrence}");
-            Console.WriteLine($"  Última Sinc. Política   : {report.LastPolicySync}");
-            Console.WriteLine($"  Adiamento Ativo         : {report.LastDeferredReason}");
-            Console.WriteLine($"  Reboot Pendente no SO   : {(string.IsNullOrEmpty(report.PendingSystemReboot) ? "Nenhum" : report.PendingSystemReboot)}");
-            Console.WriteLine($"  Log CMTrace (IME)       : {report.MainLogFile}");
-            Console.WriteLine($"  Resumo JSON (IME)       : {report.SummaryJsonFile}");
-            Console.WriteLine(new string('─', 72));
-            Console.WriteLine($"  Autoatualização         : {(report.SelfUpdateEnabled ? $"Ativa ({report.SelfUpdateMode})" : "Desativada")}");
+            Console.WriteLine(line);
+            Console.WriteLine($"  Service                 : {report.ServiceName} ({report.ServiceStatus})");
+            Console.WriteLine($"  Automatic maintenance   : {(report.AgentEnabled ? "Enabled" : "Standby (policy not enabled)")}");
+            Console.WriteLine($"  Operation mode          : {report.OperationMode}");
+            Console.WriteLine($"  Schedule                : {report.Schedule}");
+            Console.WriteLine($"  Next run                : {report.NextScheduledRun}");
+            Console.WriteLine($"  State                   : {report.RunState}{(report.CurrentStep != "-" ? $" ({report.CurrentStep})" : "")}");
+            Console.WriteLine($"  Last run                : {report.LastRunStart} -> {report.LastRunEnd}");
+            Console.WriteLine($"  Last reason             : {report.LastRunReason}");
+            Console.WriteLine($"  Last result             : {report.LastRunResult}");
+            Console.WriteLine($"  Last summary            : {report.LastRunSummary}");
+            Console.WriteLine($"  Space freed             : {report.LastRunFreedFormatted}");
+            Console.WriteLine($"  Restart required        : {(report.LastRunRebootRequired ? "Yes" : "No")}");
+            Console.WriteLine($"  Last success            : {report.LastSuccess}");
+            Console.WriteLine($"  Last covered occurrence : {report.LastCoveredOccurrence}");
+            Console.WriteLine($"  Last policy sync        : {report.LastPolicySync}");
+            Console.WriteLine($"  Deferred                : {report.LastDeferredReason}");
+            Console.WriteLine($"  Pending OS restart      : {(string.IsNullOrEmpty(report.PendingSystemReboot) ? "None" : report.PendingSystemReboot)}");
+            Console.WriteLine($"  Uninstall protection    : {(report.UninstallProtection ? "On" : "Off")}");
+            Console.WriteLine($"  Log (CMTrace)           : {report.MainLogFile}");
+            Console.WriteLine($"  JSON summary            : {report.SummaryJsonFile}");
+            Console.WriteLine(line);
+            Console.WriteLine($"  Self-update             : {(report.SelfUpdateEnabled ? $"Enabled ({report.SelfUpdateMode})" : "Disabled")}");
             if (report.SelfUpdateEnabled)
             {
-                Console.WriteLine($"  Origem                  : {report.SelfUpdateSource}");
-                Console.WriteLine($"  Agenda                  : {report.SelfUpdateSchedule}");
-                Console.WriteLine($"  Próxima Verificação     : {report.SelfUpdateNextCheck}");
+                Console.WriteLine($"  Source                  : {report.SelfUpdateSource}");
+                Console.WriteLine($"  Update schedule         : {report.SelfUpdateSchedule}");
+                Console.WriteLine($"  Next check              : {report.SelfUpdateNextCheck}");
             }
-            Console.WriteLine($"  Última Verificação      : {report.SelfUpdateLastCheck} ({report.SelfUpdateLastResult})");
-            Console.WriteLine($"  Detalhe                 : {report.SelfUpdateLastDetail}");
+            Console.WriteLine($"  Last check              : {report.SelfUpdateLastCheck} ({report.SelfUpdateLastResult})");
+            Console.WriteLine($"  Detail                  : {report.SelfUpdateLastDetail}");
             if (report.SelfUpdateAvailableVersion != "-")
-                Console.WriteLine($"  Versão Disponível       : {report.SelfUpdateAvailableVersion}");
+                Console.WriteLine($"  Available version       : {report.SelfUpdateAvailableVersion}");
             if (report.SelfUpdateInProgress != "-")
-                Console.WriteLine($"  Instalando Versão       : {report.SelfUpdateInProgress}");
+                Console.WriteLine($"  Installing version      : {report.SelfUpdateInProgress}");
             if (report.SelfUpdateDeferredReason != "-")
-                Console.WriteLine($"  Adiamento (atualização) : {report.SelfUpdateDeferredReason}");
+                Console.WriteLine($"  Update deferred         : {report.SelfUpdateDeferredReason}");
             return 0;
         }
 
         private static int RunPolicyCommand(bool asJson)
         {
+            // The uninstall password is never part of the serialized policy (only Enabled/IsActive flags).
             EffectivePolicy policy = PolicyLoader.Load();
-            if (asJson)
+            if (!asJson)
             {
-                Console.WriteLine(SimpleJson.Serialize(policy, indented: true));
-                return 0;
+                Console.WriteLine($"Effective policy - HKLM\\{WarConstants.PolicyRootKey}");
+                Console.WriteLine(new string('-', 72));
             }
-
-            Console.WriteLine($"Política Efetiva — HKLM\\{WarConstants.PolicyRootKey}");
-            Console.WriteLine(new string('─', 72));
             Console.WriteLine(SimpleJson.Serialize(policy, indented: true));
             return 0;
         }
@@ -174,7 +178,7 @@ namespace WinAutoRepair.Agent
         {
             if (!IsAdministratorOrSystem())
             {
-                Console.Error.WriteLine("ERRO: 'WinAutoRepair.exe run' exige privilégios de Administrador ou SYSTEM.");
+                Console.Error.WriteLine("ERROR: 'WinAutoRepair.exe run' requires Administrator or SYSTEM.");
                 return 5;
             }
 
@@ -186,14 +190,14 @@ namespace WinAutoRepair.Agent
 
             if (!policy.Agent.Enabled && !force)
             {
-                Console.Error.WriteLine("A política 'Habilitar o agente WinAutoRepair' está desativada. Use '--force' para executar manualmente.");
+                Console.Error.WriteLine("The 'Enable automatic maintenance' policy is not enabled. Add --force to run anyway.");
                 return 1;
             }
 
             var state = new RegistryStateStore();
             var inspector = new WindowsSystemInspector();
             var log = new CmTraceLogger(echoConsole: true);
-            log.Configure(policy.Logging, readOnly: false);
+            log.Configure(policy.Agent.VerboseLogging || args.Any(a => IsFlag(a, "verbose")), readOnly: false);
 
             var tools = new WindowsToolExecutor(log, inspector);
             var orchestrator = new MaintenanceOrchestrator(state, inspector, tools, log, useGlobalMutex: true);
@@ -203,7 +207,7 @@ namespace WinAutoRepair.Agent
                 Console.CancelKeyPress += (_, e) =>
                 {
                     e.Cancel = true;
-                    Console.WriteLine("Cancelando ciclo de manutenção com segurança...");
+                    Console.WriteLine("Cancelling the maintenance cycle safely...");
                     cts.Cancel();
                 };
 
@@ -222,7 +226,7 @@ namespace WinAutoRepair.Agent
         {
             if (!IsAdministratorOrSystem())
             {
-                Console.Error.WriteLine("ERRO: 'WinAutoRepair.exe trigger' exige privilégios de Administrador ou SYSTEM.");
+                Console.Error.WriteLine("ERROR: 'WinAutoRepair.exe trigger' requires Administrator or SYSTEM.");
                 return 5;
             }
 
@@ -230,26 +234,30 @@ namespace WinAutoRepair.Agent
             {
                 var state = new RegistryStateStore();
                 state.SetInt("PendingServiceTrigger", 1);
-
-                using (var sc = new ServiceController(WarConstants.ServiceName))
-                {
-                    if (sc.Status == ServiceControllerStatus.Stopped)
-                    {
-                        sc.Start();
-                        sc.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(15));
-                    }
-                    else if (sc.Status == ServiceControllerStatus.Running)
-                    {
-                        sc.ExecuteCommand(WarConstants.ServiceControlTriggerNow);
-                    }
-                }
-                Console.WriteLine("Ciclo de manutenção disparado com sucesso no serviço WinAutoRepair (Sessão 0 / SYSTEM).");
+                PokeService(WarConstants.ServiceControlTriggerNow);
+                Console.WriteLine("Maintenance cycle requested from the WinAutoRepair service (SYSTEM).");
                 return 0;
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine($"Falha ao acionar o serviço WinAutoRepair: {ex.Message}");
+                Console.Error.WriteLine($"Could not signal the WinAutoRepair service: {ex.Message}");
                 return 1;
+            }
+        }
+
+        private static void PokeService(int command)
+        {
+            using (var sc = new ServiceController(WarConstants.ServiceName))
+            {
+                if (sc.Status == ServiceControllerStatus.Stopped)
+                {
+                    sc.Start();
+                    sc.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(15));
+                }
+                else if (sc.Status == ServiceControllerStatus.Running)
+                {
+                    sc.ExecuteCommand(command);
+                }
             }
         }
 
@@ -257,45 +265,34 @@ namespace WinAutoRepair.Agent
         {
             if (!IsAdministratorOrSystem())
             {
-                Console.Error.WriteLine("ERRO: 'WinAutoRepair.exe update' exige privilégios de Administrador ou SYSTEM.");
+                Console.Error.WriteLine("ERROR: 'WinAutoRepair.exe update' requires Administrator or SYSTEM.");
                 return 5;
             }
 
             var state = new RegistryStateStore();
 
-            // update --now: o serviço (SYSTEM) baixa, valida e instala imediatamente, usando a política de autoatualização
+            // update --now: the service (SYSTEM) downloads, validates and installs right away
             if (args.Any(a => IsFlag(a, "now") || IsFlag(a, "install")))
             {
                 try
                 {
                     SelfUpdateManager.RequestManualRun(state);
-                    using (var sc = new ServiceController(WarConstants.ServiceName))
-                    {
-                        if (sc.Status == ServiceControllerStatus.Stopped)
-                        {
-                            sc.Start();
-                            sc.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(15));
-                        }
-                        else if (sc.Status == ServiceControllerStatus.Running)
-                        {
-                            sc.ExecuteCommand(WarConstants.ServiceControlCheckUpdate);
-                        }
-                    }
-                    Console.WriteLine("Atualização imediata solicitada ao serviço WinAutoRepair. Acompanhe com 'WinAutoRepair.exe status' e no log CMTrace.");
+                    PokeService(WarConstants.ServiceControlCheckUpdate);
+                    Console.WriteLine("Immediate update requested from the WinAutoRepair service. Follow it with 'WinAutoRepair.exe status' and the CMTrace log.");
                     return 0;
                 }
                 catch (Exception ex)
                 {
-                    Console.Error.WriteLine($"Falha ao acionar o serviço WinAutoRepair: {ex.Message}");
+                    Console.Error.WriteLine($"Could not signal the WinAutoRepair service: {ex.Message}");
                     return 1;
                 }
             }
 
-            // update [--check] [--json]: somente verifica (baixa e valida o pacote, sem instalar)
+            // update [--check] [--json]: download and validate only, never install
             EffectivePolicy policy = PolicyLoader.Load();
             var inspector = new WindowsSystemInspector();
             var log = new CmTraceLogger(echoConsole: !asJson);
-            log.Configure(policy.Logging, readOnly: false);
+            log.Configure(policy.Agent.VerboseLogging, readOnly: false);
             SelfUpdateManager manager = WinAutoRepairService.CreateSelfUpdateManager(state, inspector, log);
 
             using (var cts = new CancellationTokenSource())
@@ -308,27 +305,52 @@ namespace WinAutoRepair.Agent
                 }
                 else
                 {
-                    Console.WriteLine($"Versão instalada : {result.CurrentVersion}");
-                    Console.WriteLine($"Origem           : {result.Source}");
-                    Console.WriteLine($"Resultado        : {result.Outcome}");
+                    Console.WriteLine($"Installed version : {result.CurrentVersion}");
+                    Console.WriteLine($"Source            : {result.Source}");
+                    Console.WriteLine($"Result            : {result.Outcome}");
                     if (!string.IsNullOrEmpty(result.AvailableVersion))
-                        Console.WriteLine($"Versão na origem : {result.AvailableVersion}");
-                    Console.WriteLine($"Detalhe          : {result.Detail}");
+                        Console.WriteLine($"Source version    : {result.AvailableVersion}");
+                    Console.WriteLine($"Detail            : {result.Detail}");
                 }
-                // 0 = atualizado, 10 = atualização disponível, 1 = falha
+                // 0 = up to date, 10 = update available, 1 = failure
                 return result.Outcome == "UpdateAvailable" ? 10 : result.Outcome == "Failed" ? 1 : 0;
             }
+        }
+
+        /// <summary>
+        /// Called by the MSI (deferred, SYSTEM) before anything is removed:
+        /// WinAutoRepair.exe uninstall-check "[UNINSTALL_PASSWORD]". Exit 0 = allowed, 1 = blocked (rolls back).
+        /// </summary>
+        private static int RunUninstallCheck(string[] args)
+        {
+            string supplied = args.Length > 1 ? args[1] : string.Empty;
+            if (string.Equals(supplied, "--password", StringComparison.OrdinalIgnoreCase))
+                supplied = args.Length > 2 ? args[2] : string.Empty;
+
+            EffectivePolicy policy = PolicyLoader.Load(); // registry reads never throw; missing values = not configured
+            CmTraceLogger log = null;
+            try
+            {
+                log = new CmTraceLogger(echoConsole: false);
+                log.Configure(policy.Agent.VerboseLogging, readOnly: false);
+            }
+            catch { log = null; }
+
+            int rc;
+            try { rc = UninstallGuard.Check(policy, supplied, log); }
+            catch { rc = UninstallGuard.Check(policy, supplied, null); }
+            Console.WriteLine(rc == UninstallGuard.Allowed ? "Uninstall allowed." : "Uninstall blocked by the 'Uninstall protection' policy.");
+            return rc;
         }
 
         private static int RunMsiUninstallCleanup()
         {
             try
             {
-                EffectivePolicy policy = PolicyLoader.Load();
                 var log = new CmTraceLogger(echoConsole: false);
-                log.Configure(policy.Logging, readOnly: false);
-                log.Write("Uninstall", $"Removendo WinAutoRepair {WarConstants.Version} via Windows Installer (MSI). Os logs na pasta do Intune foram preservados.");
-                log.WriteEvent(1021, $"WinAutoRepair {WarConstants.Version} desinstalado via MSI.", EventLogEntryType.Information);
+                log.Configure(false, readOnly: false);
+                log.Write("Uninstall", $"WinAutoRepair {WarConstants.Version} removed by Windows Installer. Logs in the Intune logs folder are kept.");
+                log.WriteEvent(1021, $"WinAutoRepair {WarConstants.Version} uninstalled (MSI).", EventLogEntryType.Information);
 
                 WindowsToolExecutor.ClearVolumeCacheFlags();
                 using (RegistryKey hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
@@ -336,7 +358,7 @@ namespace WinAutoRepair.Agent
                     hklm.DeleteSubKeyTree(WarConstants.StateRootKey, throwOnMissingSubKey: false);
                 }
 
-                // Pacotes baixados pela autoatualização (a pasta de logs do Intune é preservada)
+                // Packages downloaded by self-update (the Intune logs folder is kept)
                 string dataDir = Environment.ExpandEnvironmentVariables(WarConstants.ProductDataDir);
                 if (System.IO.Directory.Exists(dataDir))
                     System.IO.Directory.Delete(dataDir, recursive: true);
@@ -347,22 +369,23 @@ namespace WinAutoRepair.Agent
 
         private static void PrintHelp()
         {
-            Console.WriteLine($"WinAutoRepair v{WarConstants.Version} — Agente Nativo de Manutenção e Reparo do Windows (SYSTEM)");
-            Console.WriteLine("https://github.com/sesantanajr/Intune-WinAutoRepair");
+            Console.WriteLine($"WinAutoRepair v{WarConstants.Version} - Windows maintenance and repair agent (runs as SYSTEM)");
+            Console.WriteLine(WarConstants.ProductUrl);
             Console.WriteLine();
-            Console.WriteLine("Uso: WinAutoRepair.exe <comando> [opções]");
+            Console.WriteLine("Usage: WinAutoRepair.exe <command> [options]");
             Console.WriteLine();
-            Console.WriteLine("Comandos:");
-            Console.WriteLine("  status [--json]       Exibe o estado do serviço, calendário, última execução e logs.");
-            Console.WriteLine("  policy [--json]       Exibe a política efetiva lida de HKLM\\SOFTWARE\\Policies\\WinAutoRepair.");
-            Console.WriteLine("  trigger               Sinaliza o serviço WinAutoRepair (SYSTEM) para iniciar um ciclo imediato.");
-            Console.WriteLine("  run [--force]         Executa a manutenção interativamente no console atual (requer Admin).");
-            Console.WriteLine("                        Opções extras: --audit | --repair-only | --cleanup-only");
-            Console.WriteLine("  update [--check]      Verifica a origem configurada (GitHub/HTTPS/UNC), baixa e valida o MSI sem instalar.");
-            Console.WriteLine("                        Código de saída: 0 = atualizado, 10 = atualização disponível, 1 = falha. --json disponível.");
-            Console.WriteLine("  update --now          Pede ao serviço (SYSTEM) para baixar, validar e instalar a atualização agora.");
-            Console.WriteLine("  version               Exibe a versão instalada.");
-            Console.WriteLine("  help                  Exibe esta ajuda.");
+            Console.WriteLine("Commands:");
+            Console.WriteLine("  status [--json]       Service state, schedule, last run, self-update and log paths.");
+            Console.WriteLine("  policy [--json]       Effective policy read from HKLM\\SOFTWARE\\Policies\\WinAutoRepair.");
+            Console.WriteLine("  trigger               Ask the service (SYSTEM) to start a cycle now.");
+            Console.WriteLine("  run [--force]         Run maintenance in this console (Administrator). --force ignores the");
+            Console.WriteLine("                        enable policy and power conditions. Also: --audit | --repair-only |");
+            Console.WriteLine("                        --cleanup-only | --verbose");
+            Console.WriteLine("  update [--check]      Check the update source, download and validate the MSI without installing.");
+            Console.WriteLine("                        Exit code: 0 = up to date, 10 = update available, 1 = failure. --json.");
+            Console.WriteLine("  update --now          Ask the service (SYSTEM) to download, validate and install now.");
+            Console.WriteLine("  version               Installed version.");
+            Console.WriteLine("  help                  This help.");
         }
     }
 }

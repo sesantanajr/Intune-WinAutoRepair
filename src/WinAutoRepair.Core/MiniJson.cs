@@ -6,10 +6,10 @@ using System.Text;
 namespace WinAutoRepair.Core
 {
     /// <summary>
-    /// Leitor JSON mínimo (RFC 8259) sem dependências externas, compatível com .NET Framework 4.8 e .NET 8+.
-    /// Objetos viram Dictionary&lt;string, object&gt; (chaves sem diferenciar maiúsculas), arrays viram List&lt;object&gt;,
-    /// números viram double, e true/false/null viram bool/null.
-    /// Usado para ler a API de Releases do GitHub e manifestos de atualização.
+    /// Minimal JSON reader (RFC 8259) with no external dependencies, compatible with .NET Framework 4.8 and .NET 8+.
+    /// Objects become Dictionary&lt;string, object&gt; (case-insensitive keys), arrays become List&lt;object&gt;,
+    /// numbers become double, and true/false/null become bool/null.
+    /// Used to read the GitHub Releases API and update manifests.
     /// </summary>
     public static class MiniJson
     {
@@ -19,7 +19,7 @@ namespace WinAutoRepair.Core
             int i = 0;
             object value = ReadValue(json, ref i, 0);
             SkipWs(json, ref i);
-            if (i != json.Length) throw new FormatException($"JSON inválido: conteúdo extra na posição {i}.");
+            if (i != json.Length) throw new FormatException($"Invalid JSON: trailing content at position {i}.");
             return value;
         }
 
@@ -42,9 +42,9 @@ namespace WinAutoRepair.Core
 
         private static object ReadValue(string s, ref int i, int depth)
         {
-            if (depth > 64) throw new FormatException("JSON inválido: profundidade máxima excedida.");
+            if (depth > 64) throw new FormatException("Invalid JSON: maximum depth exceeded.");
             SkipWs(s, ref i);
-            if (i >= s.Length) throw new FormatException("JSON inválido: fim inesperado.");
+            if (i >= s.Length) throw new FormatException("Invalid JSON: unexpected end of input.");
 
             char c = s[i];
             switch (c)
@@ -57,7 +57,7 @@ namespace WinAutoRepair.Core
                 case 'n': Expect(s, ref i, "null"); return null;
                 default:
                     if (c == '-' || (c >= '0' && c <= '9')) return ReadNumber(s, ref i);
-                    throw new FormatException($"JSON inválido: caractere inesperado '{c}' na posição {i}.");
+                    throw new FormatException($"Invalid JSON: unexpected character '{c}' at position {i}.");
             }
         }
 
@@ -71,17 +71,17 @@ namespace WinAutoRepair.Core
             while (true)
             {
                 SkipWs(s, ref i);
-                if (i >= s.Length || s[i] != '"') throw new FormatException($"JSON inválido: chave esperada na posição {i}.");
+                if (i >= s.Length || s[i] != '"') throw new FormatException($"Invalid JSON: expected key at position {i}.");
                 string key = ReadString(s, ref i);
                 SkipWs(s, ref i);
-                if (i >= s.Length || s[i] != ':') throw new FormatException($"JSON inválido: ':' esperado na posição {i}.");
+                if (i >= s.Length || s[i] != ':') throw new FormatException($"Invalid JSON: expected ':' at position {i}.");
                 i++;
                 obj[key] = ReadValue(s, ref i, depth + 1);
                 SkipWs(s, ref i);
-                if (i >= s.Length) throw new FormatException("JSON inválido: objeto não terminado.");
+                if (i >= s.Length) throw new FormatException("Invalid JSON: unterminated object.");
                 if (s[i] == ',') { i++; continue; }
                 if (s[i] == '}') { i++; return obj; }
-                throw new FormatException($"JSON inválido: ',' ou '}}' esperado na posição {i}.");
+                throw new FormatException($"Invalid JSON: expected ',' or '}}' at position {i}.");
             }
         }
 
@@ -96,10 +96,10 @@ namespace WinAutoRepair.Core
             {
                 list.Add(ReadValue(s, ref i, depth + 1));
                 SkipWs(s, ref i);
-                if (i >= s.Length) throw new FormatException("JSON inválido: array não terminado.");
+                if (i >= s.Length) throw new FormatException("Invalid JSON: unterminated array.");
                 if (s[i] == ',') { i++; continue; }
                 if (s[i] == ']') { i++; return list; }
-                throw new FormatException($"JSON inválido: ',' ou ']' esperado na posição {i}.");
+                throw new FormatException($"Invalid JSON: expected ',' or ']' at position {i}.");
             }
         }
 
@@ -125,15 +125,15 @@ namespace WinAutoRepair.Core
                     case 'r': sb.Append('\r'); break;
                     case 't': sb.Append('\t'); break;
                     case 'u':
-                        if (i + 4 > s.Length) throw new FormatException("JSON inválido: escape \\u incompleto.");
+                        if (i + 4 > s.Length) throw new FormatException("Invalid JSON: incomplete \\u escape.");
                         sb.Append((char)int.Parse(s.Substring(i, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture));
                         i += 4;
                         break;
                     default:
-                        throw new FormatException($"JSON inválido: escape '\\{e}' desconhecido.");
+                        throw new FormatException($"Invalid JSON: unknown escape '\\{e}'.");
                 }
             }
-            throw new FormatException("JSON inválido: string não terminada.");
+            throw new FormatException("Invalid JSON: unterminated string.");
         }
 
         private static double ReadNumber(string s, ref int i)
@@ -146,7 +146,7 @@ namespace WinAutoRepair.Core
         private static void Expect(string s, ref int i, string literal)
         {
             if (string.CompareOrdinal(s, i, literal, 0, literal.Length) != 0)
-                throw new FormatException($"JSON inválido: '{literal}' esperado na posição {i}.");
+                throw new FormatException($"Invalid JSON: expected '{literal}' at position {i}.");
             i += literal.Length;
         }
 

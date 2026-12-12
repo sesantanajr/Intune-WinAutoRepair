@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Intune Win32 app - version-based detection script for WinAutoRepair (MSI) 2.1+.
+    Intune Win32 app - version-based detection script for WinAutoRepair (MSI) 3.0+.
 
 .DESCRIPTION
     Recommended detection rule when the "Agent self-update" ADMX policy is used.
@@ -28,7 +28,7 @@ $RequiredVersion;
 .NOTES
     https://github.com/sesantanajr/Intune-WinAutoRepair
 #>
-$RequiredVersion = [version]'2.1.0.0'
+$RequiredVersion = [version]'3.0.0.0'
 
 try {
     $programFiles = if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles }

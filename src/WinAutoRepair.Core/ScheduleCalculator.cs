@@ -10,19 +10,19 @@ namespace WinAutoRepair.Core
         private static readonly DateTime BiweeklyEpochMonday = new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Unspecified);
         private static readonly DateTime IntervalEpoch = new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Unspecified);
 
-        private static readonly IReadOnlyDictionary<DayOfWeek, string> PtWeekdayAbbrev = new Dictionary<DayOfWeek, string>
+        private static readonly IReadOnlyDictionary<DayOfWeek, string> WeekdayAbbrev = new Dictionary<DayOfWeek, string>
         {
-            [DayOfWeek.Sunday] = "Dom",
-            [DayOfWeek.Monday] = "Seg",
-            [DayOfWeek.Tuesday] = "Ter",
-            [DayOfWeek.Wednesday] = "Qua",
-            [DayOfWeek.Thursday] = "Qui",
-            [DayOfWeek.Friday] = "Sex",
-            [DayOfWeek.Saturday] = "Sáb"
+            [DayOfWeek.Sunday] = "Sun",
+            [DayOfWeek.Monday] = "Mon",
+            [DayOfWeek.Tuesday] = "Tue",
+            [DayOfWeek.Wednesday] = "Wed",
+            [DayOfWeek.Thursday] = "Thu",
+            [DayOfWeek.Friday] = "Fri",
+            [DayOfWeek.Saturday] = "Sat"
         };
 
         /// <summary>
-        /// Retorna a ocorrência agendada mais recente (em horário local) que seja &lt;= nowLocal.
+        /// Returns the most recent scheduled occurrence (local time) that is &lt;= nowLocal.
         /// </summary>
         public static DateTime? GetLastOccurrence(SchedulePolicy schedule, DateTime nowLocal)
         {
@@ -74,7 +74,7 @@ namespace WinAutoRepair.Core
                     {
                         DateTime month = firstOfMonth.AddMonths(-m);
                         int daysInMonth = DateTime.DaysInMonth(month.Year, month.Month);
-                        // v2.1: dia exato; quando o mês é mais curto (ex.: 31 em abril, 30 em fevereiro), usa o último dia do mês.
+                        // Exact day; in shorter months (31 in April, 30 in February) the last day of the month is used.
                         int day = Math.Min(Math.Max(1, schedule.DayOfMonth), daysInMonth);
                         DateTime candidate = month.AddDays(day - 1).Add(time);
                         if (candidate <= nowLocal) return candidate;
@@ -102,7 +102,7 @@ namespace WinAutoRepair.Core
 
                 case ScheduleFrequency.Interval:
                 {
-                    // A cada N horas, ancorado em 01/01/2024 no horário Hour:Minute (ancoragem determinística e estável)
+                    // Every N hours, anchored on 2024-01-01 at Hour:Minute (deterministic and stable)
                     int hours = Math.Max(1, Math.Min(168, schedule.IntervalHours));
                     DateTime anchor = IntervalEpoch.Add(time);
                     if (nowLocal < anchor) return null;
@@ -143,55 +143,51 @@ namespace WinAutoRepair.Core
             return (int)(val % (uint)(maxJitterMinutes + 1));
         }
 
-        public static bool IsWithinMaintenanceWindow(MaintenanceWindowPolicy window, DateTime localNow)
-        {
-            if (window == null || !window.Enabled) return true;
-            if (window.StartHour == window.EndHour) return true; // 24h
-
-            int hour = localNow.Hour;
-            if (window.StartHour < window.EndHour)
-            {
-                // Janela diurna: ex. 11h ate 15h => [11:00, 15:00)
-                return hour >= window.StartHour && hour < window.EndHour;
-            }
-            // Janela noturna cruzando meia-noite: ex. 18h ate 07h => >= 18 ou < 7
-            return hour >= window.StartHour || hour < window.EndHour;
-        }
-
         public static string DescribeSchedule(SchedulePolicy schedule)
         {
             string time = string.Format(CultureInfo.InvariantCulture, "{0:00}:{1:00}", schedule.Hour, schedule.Minute);
-            string daysText = string.Join(", ", schedule.GetActiveWeekdays().Select(d => PtWeekdayAbbrev[d]));
+            string daysText = string.Join(", ", schedule.GetActiveWeekdays().Select(d => WeekdayAbbrev[d]));
             string baseText;
 
             switch (schedule.Frequency)
             {
                 case ScheduleFrequency.Daily:
-                    baseText = $"Diária às {time}";
+                    baseText = $"Daily at {time}";
                     break;
                 case ScheduleFrequency.Biweekly:
-                    baseText = $"Quinzenal ({daysText}) às {time}";
+                    baseText = $"Every two weeks ({daysText}) at {time}";
                     break;
                 case ScheduleFrequency.MonthlyDay:
                     baseText = schedule.DayOfMonth >= 29
-                        ? $"Mensal (dia {schedule.DayOfMonth} ou último dia do mês) às {time}"
-                        : $"Mensal (dia {schedule.DayOfMonth}) às {time}";
+                        ? $"Monthly (day {schedule.DayOfMonth} or the last day of the month) at {time}"
+                        : $"Monthly (day {schedule.DayOfMonth}) at {time}";
                     break;
                 case ScheduleFrequency.MonthlyNthWeekday:
-                    string ord = schedule.MonthlyWeekOrdinal == 5 ? "Última" : $"{schedule.MonthlyWeekOrdinal}ª";
-                    baseText = $"Mensal ({ord} ocorrência: {daysText}) às {time}";
+                    string ord = schedule.MonthlyWeekOrdinal == 5 ? "last" : OrdinalText(schedule.MonthlyWeekOrdinal);
+                    baseText = $"Monthly ({ord} {daysText}) at {time}";
                     break;
                 case ScheduleFrequency.Interval:
-                    baseText = $"A cada {schedule.IntervalHours} h (âncora {time})";
+                    baseText = $"Every {schedule.IntervalHours} h (anchor {time})";
                     break;
                 default:
-                    baseText = $"Semanal ({daysText}) às {time}";
+                    baseText = $"Weekly ({daysText}) at {time}";
                     break;
             }
 
             if (schedule.RandomJitterMinutes > 0)
-                baseText += $", dispersão de até {schedule.RandomJitterMinutes} min";
+                baseText += $", random delay up to {schedule.RandomJitterMinutes} min";
             return baseText;
+        }
+
+        private static string OrdinalText(int n)
+        {
+            switch (n)
+            {
+                case 1: return "1st";
+                case 2: return "2nd";
+                case 3: return "3rd";
+                default: return n.ToString(CultureInfo.InvariantCulture) + "th";
+            }
         }
 
         private static bool IsBiweeklyActiveWeek(DateTime date)

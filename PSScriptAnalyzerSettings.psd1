@@ -1,11 +1,11 @@
 ﻿@{
     Severity     = @('Error', 'Warning')
     ExcludeRules = @(
-        'PSAvoidUsingWriteHost',                       # saída colorida apenas no modo interativo
-        'PSAvoidUsingEmptyCatchBlock',                 # limpezas "best effort" intencionais
-        'PSUseShouldProcessForStateChangingFunctions', # mecanismo não interativo (SYSTEM)
+        'PSAvoidUsingWriteHost',                       # colored output in interactive mode only
+        'PSAvoidUsingEmptyCatchBlock',                 # intentional best-effort cleanup
+        'PSUseShouldProcessForStateChangingFunctions', # non-interactive engine (SYSTEM)
         'PSUseSingularNouns',
-        'PSReviewUnusedParameter',                     # parâmetros do script usados em escopo de script
-        'PSUseDeclaredVarsMoreThanAssignments'         # falsos positivos com variáveis usadas em blocos de teste do Pester
+        'PSReviewUnusedParameter',                     # script parameters used at script scope
+        'PSUseDeclaredVarsMoreThanAssignments'         # false positives with variables shared across Pester blocks
     )
 }

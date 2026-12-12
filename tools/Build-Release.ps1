@@ -1,27 +1,35 @@
-﻿#requires -Version 5.1
+#requires -Version 5.1
 <#
 .SYNOPSIS
-    Compila o agente nativo C# (WinAutoRepair.exe), gera o instalador 64-bit WinAutoRepair.msi (WiX v5),
-    empacota o WinAutoRepair.intunewin (baseado no MSI) para Microsoft Intune e gera os pacotes ZIP e SHA256SUMS.
+    Builds the agent (WinAutoRepair.exe), the 64-bit WinAutoRepair.msi (WiX v5), the WinAutoRepair.intunewin
+    package for Microsoft Intune, the self-update manifest, the ZIP packages and SHA256SUMS.txt.
 
 .PARAMETER OutputDirectory
-    Pasta de saída dos artefatos (padrão: .\dist).
+    Output folder (default: .\dist). It is emptied first.
 
 .PARAMETER SkipIntuneWin
-    Pula a geração do arquivo .intunewin (útil para builds rápidos apenas do MSI).
+    Skips the .intunewin package (faster builds of the MSI only).
 
 .PARAMETER Repository
-    Repositório GitHub (dono/nome) gravado no manifesto de autoatualização WinAutoRepair-update.json.
-    Padrão: $env:GITHUB_REPOSITORY (no GitHub Actions) ou sesantanajr/Intune-WinAutoRepair.
+    GitHub repository (owner/name) written to the self-update manifest WinAutoRepair-update.json.
+    Default: $env:GITHUB_REPOSITORY (GitHub Actions) or sesantanajr/Intune-WinAutoRepair.
+
+.PARAMETER Version
+    Overrides the version from Directory.Build.props (x.y.z). Used by CI to build a newer test package for the
+    self-update end-to-end test.
 
 .EXAMPLE
     .\tools\Build-Release.ps1
+.EXAMPLE
+    .\tools\Build-Release.ps1 -Version 3.0.1 -OutputDirectory .\dist-next -SkipIntuneWin
 #>
 [CmdletBinding()]
 param(
     [string]$OutputDirectory,
     [switch]$SkipIntuneWin,
-    [string]$Repository
+    [string]$Repository,
+    [ValidatePattern('^\d+\.\d+\.\d+$')]
+    [string]$Version
 )
 
 $ErrorActionPreference = 'Stop'
@@ -33,24 +41,27 @@ if (Test-Path -LiteralPath $OutputDirectory) {
 }
 $outDir = New-Item -ItemType Directory -Path $OutputDirectory -Force
 
-Write-Host '[1/4] Compilando WinAutoRepair.Agent (net48 x64)...' -ForegroundColor Cyan
-& dotnet build (Join-Path $repoRoot 'src\WinAutoRepair.Agent\WinAutoRepair.Agent.csproj') -c Release -v minimal
-if ($LASTEXITCODE -ne 0) { throw "Falha ao compilar WinAutoRepair.Agent (código $LASTEXITCODE)." }
+$versionArgs = @()
+if ($Version) { $versionArgs = @("/p:WarVersion=$Version") }
 
-Write-Host '[2/4] Compilando instalador Windows Installer 64-bit (WinAutoRepair.msi)...' -ForegroundColor Cyan
-& dotnet build (Join-Path $repoRoot 'installer\WinAutoRepair.Installer.wixproj') -c Release -v minimal
-if ($LASTEXITCODE -ne 0) { throw "Falha ao compilar WinAutoRepair.msi via WiX v5 (código $LASTEXITCODE)." }
+Write-Host '[1/4] Building WinAutoRepair.Agent (net48 x64)...' -ForegroundColor Cyan
+& dotnet build (Join-Path $repoRoot 'src\WinAutoRepair.Agent\WinAutoRepair.Agent.csproj') -c Release -v minimal @versionArgs
+if ($LASTEXITCODE -ne 0) { throw "WinAutoRepair.Agent build failed (exit code $LASTEXITCODE)." }
+
+Write-Host '[2/4] Building the 64-bit Windows Installer package (WinAutoRepair.msi)...' -ForegroundColor Cyan
+& dotnet build (Join-Path $repoRoot 'installer\WinAutoRepair.Installer.wixproj') -c Release -v minimal @versionArgs
+if ($LASTEXITCODE -ne 0) { throw "WinAutoRepair.msi build (WiX v5) failed (exit code $LASTEXITCODE)." }
 
 $builtMsi = Get-ChildItem -Path (Join-Path $repoRoot 'installer\bin\Release') -Recurse -Filter 'WinAutoRepair.msi' | Select-Object -First 1
-if (-not $builtMsi) { throw 'WinAutoRepair.msi não encontrado após o build do WiX.' }
+if (-not $builtMsi) { throw 'WinAutoRepair.msi not found after the WiX build.' }
 $distMsi = Join-Path $outDir.FullName 'WinAutoRepair.msi'
 Copy-Item -LiteralPath $builtMsi.FullName -Destination $distMsi -Force
 
-# Manifesto de autoatualização: o agente o lê em github.com/<repo>/releases/latest/download/WinAutoRepair-update.json
-# (download de ativo, fora da cota de 60 req/h da API anônima do GitHub). A URL aponta para a tag exata.
+# Self-update manifest: the agent reads github.com/<repo>/releases/latest/download/WinAutoRepair-update.json
+# (an asset download, outside the 60 requests/hour quota of the anonymous GitHub API). The URL points to the exact tag.
 $propsRaw = Get-Content -LiteralPath (Join-Path $repoRoot 'Directory.Build.props') -Raw
-$productVersion = [regex]::Match($propsRaw, '<WarVersion>([^<]+)</WarVersion>').Groups[1].Value
-if (-not $productVersion) { throw 'WarVersion não encontrada em Directory.Build.props.' }
+$productVersion = if ($Version) { $Version } else { [regex]::Match($propsRaw, '<WarVersion>([^<]+)</WarVersion>').Groups[1].Value }
+if (-not $productVersion) { throw 'WarVersion not found in Directory.Build.props.' }
 if (-not $Repository) { $Repository = if ($env:GITHUB_REPOSITORY) { $env:GITHUB_REPOSITORY } else { 'sesantanajr/Intune-WinAutoRepair' } }
 $manifest = [ordered]@{
     version   = $productVersion
@@ -59,10 +70,10 @@ $manifest = [ordered]@{
     published = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
 }
 [IO.File]::WriteAllText((Join-Path $outDir.FullName 'WinAutoRepair-update.json'), ($manifest | ConvertTo-Json), (New-Object Text.UTF8Encoding($false)))
-Write-Host "    Manifesto de autoatualização: v$productVersion ($Repository)" -ForegroundColor DarkGray
+Write-Host "    Self-update manifest: v$productVersion ($Repository)" -ForegroundColor DarkGray
 
 if (-not $SkipIntuneWin) {
-    Write-Host '[3/4] Gerando pacote WinAutoRepair.intunewin (a partir do WinAutoRepair.msi)...' -ForegroundColor Cyan
+    Write-Host '[3/4] Building WinAutoRepair.intunewin (from WinAutoRepair.msi)...' -ForegroundColor Cyan
     $intuneTool = Join-Path ([IO.Path]::GetTempPath()) 'IntuneWinAppUtil.exe'
     if (-not (Test-Path -LiteralPath $intuneTool)) {
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -72,11 +83,11 @@ if (-not $SkipIntuneWin) {
     $null = New-Item -ItemType Directory -Path $stageDir -Force
     try {
         Copy-Item -LiteralPath $distMsi -Destination $stageDir -Force
-        # Desinstalação por UpgradeCode: continua funcionando depois de autoatualizações (o ProductCode muda a cada versão)
+        # Uninstall by UpgradeCode: keeps working after self-updates (the ProductCode changes with every version)
         Copy-Item -LiteralPath (Join-Path $repoRoot 'Intune\Win32App\Uninstall-WinAutoRepair.ps1') -Destination $stageDir -Force
         & $intuneTool -c $stageDir -s 'WinAutoRepair.msi' -o $outDir.FullName -q
         if (-not (Test-Path -LiteralPath (Join-Path $outDir.FullName 'WinAutoRepair.intunewin'))) {
-            throw 'IntuneWinAppUtil falhou ao gerar WinAutoRepair.intunewin.'
+            throw 'IntuneWinAppUtil did not produce WinAutoRepair.intunewin.'
         }
     }
     finally {
@@ -84,7 +95,7 @@ if (-not $SkipIntuneWin) {
     }
 }
 
-Write-Host '[4/4] Empacotando templates ADMX/ADML, scripts do Intune e checksums SHA-256...' -ForegroundColor Cyan
+Write-Host '[4/4] Packaging the ADMX/ADML templates, Intune scripts and SHA-256 checksums...' -ForegroundColor Cyan
 Compress-Archive -Path (Join-Path $repoRoot 'ADMX\*') -DestinationPath (Join-Path $outDir.FullName 'WinAutoRepair-ADMX.zip') -Force
 Compress-Archive -Path (Join-Path $repoRoot 'Intune\*') -DestinationPath (Join-Path $outDir.FullName 'WinAutoRepair-IntuneScripts.zip') -Force
 
@@ -94,5 +105,5 @@ $hashLines = Get-ChildItem -LiteralPath $outDir.FullName -File | Sort-Object Nam
 }
 [IO.File]::WriteAllLines((Join-Path $outDir.FullName 'SHA256SUMS.txt'), [string[]]$hashLines, (New-Object Text.UTF8Encoding($false)))
 
-Write-Host "`nArtefatos gerados com sucesso em '$($outDir.FullName)':" -ForegroundColor Green
+Write-Host "`nArtifacts written to '$($outDir.FullName)':" -ForegroundColor Green
 Get-ChildItem -LiteralPath $outDir.FullName | Select-Object Name, Length

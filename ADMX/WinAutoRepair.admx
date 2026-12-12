@@ -1,113 +1,45 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  WinAutoRepair.admx (v2.1)
+  WinAutoRepair.admx (3.0)
   Intune-WinAutoRepair - https://github.com/sesantanajr/Intune-WinAutoRepair
-  Author: Sergio Sant'Ana Junior
 
-  Machine-scope policies (NT AUTHORITY\SYSTEM) consumed in real time by the WinAutoRepair Windows Service
-  (installed via WinAutoRepair.msi). Self-contained namespace with zero external ADMX dependencies and
-  100% compatibility with Microsoft Intune "Import ADMX" and Active Directory Group Policy Central Store.
+  Machine policies read in real time by the WinAutoRepair service (WinAutoRepair.msi, runs as SYSTEM).
+  Self-contained: no external ADMX dependencies. Import it in Intune (Devices > Configuration >
+  Import ADMX, together with en-US\WinAutoRepair.adml) or copy it to the Group Policy Central Store.
 -->
-<policyDefinitions xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" revision="2.1" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+<policyDefinitions xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" revision="3.0" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
   <policyNamespaces>
     <target prefix="winautorepair" namespace="SesantanaJr.Policies.WinAutoRepair" />
   </policyNamespaces>
-  <resources minRequiredRevision="2.1" />
-
+  <resources minRequiredRevision="3.0" />
   <supportedOn>
     <definitions>
-      <definition name="SUPPORTED_Win10_Win11_Server" displayName="$(string.SUPPORTED_Win10_Win11_Server)" />
-      <definition name="SUPPORTED_WAR_v21" displayName="$(string.SUPPORTED_WAR_v21)" />
+      <definition name="SUPPORTED_WAR_v30" displayName="$(string.SUPPORTED_WAR_v30)" />
     </definitions>
   </supportedOn>
-
   <categories>
     <category name="WAR_Root" displayName="$(string.WAR_Root)" explainText="$(string.WAR_Root_Help)" />
-    <category name="WAR_Cat_Agent" displayName="$(string.WAR_Cat_Agent)">
-      <parentCategory ref="WAR_Root" />
-    </category>
-    <category name="WAR_Cat_Schedule" displayName="$(string.WAR_Cat_Schedule)">
-      <parentCategory ref="WAR_Root" />
-    </category>
-    <category name="WAR_Cat_Resilience" displayName="$(string.WAR_Cat_Resilience)">
-      <parentCategory ref="WAR_Root" />
-    </category>
-    <category name="WAR_Cat_Safeguards" displayName="$(string.WAR_Cat_Safeguards)">
-      <parentCategory ref="WAR_Root" />
-    </category>
-    <category name="WAR_Cat_Repair" displayName="$(string.WAR_Cat_Repair)">
-      <parentCategory ref="WAR_Root" />
-    </category>
-    <category name="WAR_Cat_Cleanup" displayName="$(string.WAR_Cat_Cleanup)">
-      <parentCategory ref="WAR_Root" />
-    </category>
-    <category name="WAR_Cat_Logging" displayName="$(string.WAR_Cat_Logging)">
-      <parentCategory ref="WAR_Root" />
-    </category>
-    <category name="WAR_Cat_SelfUpdate" displayName="$(string.WAR_Cat_SelfUpdate)">
-      <parentCategory ref="WAR_Root" />
-    </category>
   </categories>
-
   <policies>
-
-    <!-- ============================================================== -->
-    <!-- 01 - Agent & Activation                                        -->
-    <!-- ============================================================== -->
-    <policy name="WAR_Agent" class="Machine" displayName="$(string.WAR_Agent)" explainText="$(string.WAR_Agent_Help)" presentation="$(presentation.WAR_Agent)" key="Software\Policies\WinAutoRepair" valueName="Enabled">
-      <parentCategory ref="WAR_Cat_Agent" />
-      <supportedOn ref="SUPPORTED_Win10_Win11_Server" />
+    <policy name="WAR_Maintenance" class="Machine" displayName="$(string.WAR_Maintenance)" explainText="$(string.WAR_Maintenance_Help)" presentation="$(presentation.WAR_Maintenance)" key="Software\Policies\WinAutoRepair" valueName="Enabled">
+      <parentCategory ref="WAR_Root" />
+      <supportedOn ref="SUPPORTED_WAR_v30" />
       <enabledValue><decimal value="1" /></enabledValue>
       <disabledValue><decimal value="0" /></disabledValue>
       <elements>
-        <enum id="OperationMode" valueName="OperationMode" required="true">
-          <item displayName="$(string.OpMode_Full)"><value><decimal value="1" /></value></item>
-          <item displayName="$(string.OpMode_RepairOnly)"><value><decimal value="2" /></value></item>
-          <item displayName="$(string.OpMode_CleanupOnly)"><value><decimal value="3" /></value></item>
-          <item displayName="$(string.OpMode_AuditOnly)"><value><decimal value="4" /></value></item>
-        </enum>
+        <enum id="OperationMode" valueName="OperationMode" required="true"><item displayName="$(string.Mode_Full)"><value><decimal value="1" /></value></item><item displayName="$(string.Mode_Repair)"><value><decimal value="2" /></value></item><item displayName="$(string.Mode_Cleanup)"><value><decimal value="3" /></value></item><item displayName="$(string.Mode_Audit)"><value><decimal value="4" /></value></item></enum>
+        <boolean id="VerboseLogging" valueName="VerboseLogging"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
       </elements>
     </policy>
-
-    <policy name="WAR_OnDemand" class="Machine" displayName="$(string.WAR_OnDemand)" explainText="$(string.WAR_OnDemand_Help)" presentation="$(presentation.WAR_OnDemand)" key="Software\Policies\WinAutoRepair\OnDemand" valueName="Enabled">
-      <parentCategory ref="WAR_Cat_Agent" />
-      <supportedOn ref="SUPPORTED_Win10_Win11_Server" />
-      <enabledValue><decimal value="1" /></enabledValue>
-      <disabledValue><decimal value="0" /></disabledValue>
-      <elements>
-        <text id="RunToken" valueName="RunToken" maxLength="128" required="true" />
-        <enum id="Scope" valueName="Scope" required="true">
-          <item displayName="$(string.OnDemandScope_Policy)"><value><decimal value="1" /></value></item>
-          <item displayName="$(string.OnDemandScope_RepairOnly)"><value><decimal value="2" /></value></item>
-          <item displayName="$(string.OnDemandScope_CleanupOnly)"><value><decimal value="3" /></value></item>
-          <item displayName="$(string.OnDemandScope_AuditOnly)"><value><decimal value="4" /></value></item>
-        </enum>
-        <boolean id="BypassSafeguards" valueName="BypassSafeguards">
-          <trueValue><decimal value="1" /></trueValue>
-          <falseValue><decimal value="0" /></falseValue>
-        </boolean>
-      </elements>
-    </policy>
-
-    <!-- ============================================================== -->
-    <!-- 02 - Schedule & Maintenance Window                             -->
-    <!-- ============================================================== -->
     <policy name="WAR_Schedule" class="Machine" displayName="$(string.WAR_Schedule)" explainText="$(string.WAR_Schedule_Help)" presentation="$(presentation.WAR_Schedule)" key="Software\Policies\WinAutoRepair\Schedule" valueName="Configured">
-      <parentCategory ref="WAR_Cat_Schedule" />
-      <supportedOn ref="SUPPORTED_Win10_Win11_Server" />
+      <parentCategory ref="WAR_Root" />
+      <supportedOn ref="SUPPORTED_WAR_v30" />
       <enabledValue><decimal value="1" /></enabledValue>
       <disabledValue><decimal value="0" /></disabledValue>
       <elements>
-        <enum id="Frequency" valueName="Frequency" required="true">
-          <item displayName="$(string.Freq_Daily)"><value><decimal value="1" /></value></item>
-          <item displayName="$(string.Freq_Weekly)"><value><decimal value="2" /></value></item>
-          <item displayName="$(string.Freq_Biweekly)"><value><decimal value="3" /></value></item>
-          <item displayName="$(string.Freq_MonthlyDay)"><value><decimal value="4" /></value></item>
-          <item displayName="$(string.Freq_MonthlyNthWeekday)"><value><decimal value="5" /></value></item>
-          <item displayName="$(string.Freq_Interval)"><value><decimal value="6" /></value></item>
-        </enum>
-        <decimal id="Hour" valueName="Hour" required="true" minValue="0" maxValue="23" />
-        <decimal id="Minute" valueName="Minute" required="true" minValue="0" maxValue="59" />
+        <enum id="Frequency" valueName="Frequency" required="true"><item displayName="$(string.Sch_Freq_Daily)"><value><decimal value="1" /></value></item><item displayName="$(string.Sch_Freq_Weekly)"><value><decimal value="2" /></value></item><item displayName="$(string.Sch_Freq_Biweekly)"><value><decimal value="3" /></value></item><item displayName="$(string.Sch_Freq_MonthlyDay)"><value><decimal value="4" /></value></item><item displayName="$(string.Sch_Freq_MonthlyNth)"><value><decimal value="5" /></value></item><item displayName="$(string.Sch_Freq_Interval)"><value><decimal value="6" /></value></item></enum>
+        <decimal id="Hour" valueName="Hour" minValue="0" maxValue="23" required="true" />
+        <decimal id="Minute" valueName="Minute" minValue="0" maxValue="59" required="true" />
         <boolean id="Sunday" valueName="Sunday"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
         <boolean id="Monday" valueName="Monday"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
         <boolean id="Tuesday" valueName="Tuesday"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
@@ -115,327 +47,77 @@
         <boolean id="Thursday" valueName="Thursday"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
         <boolean id="Friday" valueName="Friday"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
         <boolean id="Saturday" valueName="Saturday"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
-        <decimal id="DayOfMonth" valueName="DayOfMonth" required="true" minValue="1" maxValue="31" />
-        <enum id="MonthlyWeekOrdinal" valueName="MonthlyWeekOrdinal" required="true">
-          <item displayName="$(string.Ordinal_First)"><value><decimal value="1" /></value></item>
-          <item displayName="$(string.Ordinal_Second)"><value><decimal value="2" /></value></item>
-          <item displayName="$(string.Ordinal_Third)"><value><decimal value="3" /></value></item>
-          <item displayName="$(string.Ordinal_Fourth)"><value><decimal value="4" /></value></item>
-          <item displayName="$(string.Ordinal_Last)"><value><decimal value="5" /></value></item>
-        </enum>
-        <decimal id="RandomJitterMinutes" valueName="RandomJitterMinutes" required="true" minValue="0" maxValue="240" />
-        <decimal id="IntervalHours" valueName="IntervalHours" required="true" minValue="1" maxValue="168" />
+        <decimal id="DayOfMonth" valueName="DayOfMonth" minValue="1" maxValue="31" required="true" />
+        <enum id="MonthlyWeekOrdinal" valueName="MonthlyWeekOrdinal" required="true"><item displayName="$(string.Sch_Ord_1)"><value><decimal value="1" /></value></item><item displayName="$(string.Sch_Ord_2)"><value><decimal value="2" /></value></item><item displayName="$(string.Sch_Ord_3)"><value><decimal value="3" /></value></item><item displayName="$(string.Sch_Ord_4)"><value><decimal value="4" /></value></item><item displayName="$(string.Sch_Ord_5)"><value><decimal value="5" /></value></item></enum>
+        <decimal id="IntervalHours" valueName="IntervalHours" minValue="1" maxValue="168" required="true" />
+        <decimal id="RandomJitterMinutes" valueName="RandomJitterMinutes" minValue="0" maxValue="240" required="true" />
+        <boolean id="CatchUpIfMissed" valueName="CatchUpIfMissed"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
       </elements>
     </policy>
-
-    <policy name="WAR_MaintenanceWindow" class="Machine" displayName="$(string.WAR_MaintenanceWindow)" explainText="$(string.WAR_MaintenanceWindow_Help)" presentation="$(presentation.WAR_MaintenanceWindow)" key="Software\Policies\WinAutoRepair\MaintenanceWindow" valueName="Enabled">
-      <parentCategory ref="WAR_Cat_Schedule" />
-      <supportedOn ref="SUPPORTED_Win10_Win11_Server" />
+    <policy name="WAR_OnDemand" class="Machine" displayName="$(string.WAR_OnDemand)" explainText="$(string.WAR_OnDemand_Help)" presentation="$(presentation.WAR_OnDemand)" key="Software\Policies\WinAutoRepair\OnDemand" valueName="Enabled">
+      <parentCategory ref="WAR_Root" />
+      <supportedOn ref="SUPPORTED_WAR_v30" />
       <enabledValue><decimal value="1" /></enabledValue>
       <disabledValue><decimal value="0" /></disabledValue>
       <elements>
-        <decimal id="StartHour" valueName="StartHour" required="true" minValue="0" maxValue="23" />
-        <decimal id="EndHour" valueName="EndHour" required="true" minValue="0" maxValue="23" />
-        <boolean id="ApplyToCatchUpOnly" valueName="ApplyToCatchUpOnly">
-          <trueValue><decimal value="1" /></trueValue>
-          <falseValue><decimal value="0" /></falseValue>
-        </boolean>
+        <text id="RunToken" valueName="RunToken" maxLength="128" />
+        <enum id="Scope" valueName="Scope" required="true"><item displayName="$(string.ODMode_Full)"><value><decimal value="1" /></value></item><item displayName="$(string.ODMode_Repair)"><value><decimal value="2" /></value></item><item displayName="$(string.ODMode_Cleanup)"><value><decimal value="3" /></value></item><item displayName="$(string.ODMode_Audit)"><value><decimal value="4" /></value></item></enum>
+        <boolean id="BypassSafeguards" valueName="BypassSafeguards"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
       </elements>
     </policy>
-
-    <!-- ============================================================== -->
-    <!-- 03 - Resilience (Offline Catch-Up & Interruption Recovery)     -->
-    <!-- ============================================================== -->
-    <policy name="WAR_Resilience" class="Machine" displayName="$(string.WAR_Resilience)" explainText="$(string.WAR_Resilience_Help)" presentation="$(presentation.WAR_Resilience)" key="Software\Policies\WinAutoRepair\Resilience" valueName="Enabled">
-      <parentCategory ref="WAR_Cat_Resilience" />
-      <supportedOn ref="SUPPORTED_Win10_Win11_Server" />
-      <enabledValue><decimal value="1" /></enabledValue>
-      <disabledValue><decimal value="0" /></disabledValue>
-      <elements>
-        <boolean id="CatchUpIfOff" valueName="CatchUpIfOff">
-          <trueValue><decimal value="1" /></trueValue>
-          <falseValue><decimal value="0" /></falseValue>
-        </boolean>
-        <decimal id="CatchUpMaxAgeDays" valueName="CatchUpMaxAgeDays" required="true" minValue="0" maxValue="90" />
-        <boolean id="ResumeOnInterruption" valueName="ResumeOnInterruption">
-          <trueValue><decimal value="1" /></trueValue>
-          <falseValue><decimal value="0" /></falseValue>
-        </boolean>
-        <boolean id="UseStepCheckpoints" valueName="UseStepCheckpoints">
-          <trueValue><decimal value="1" /></trueValue>
-          <falseValue><decimal value="0" /></falseValue>
-        </boolean>
-        <decimal id="BootDelayMinutes" valueName="BootDelayMinutes" required="true" minValue="1" maxValue="120" />
-        <decimal id="MaxResumeAttempts" valueName="MaxResumeAttempts" required="true" minValue="1" maxValue="10" />
-      </elements>
-    </policy>
-
-    <!-- ============================================================== -->
-    <!-- 04 - System, Power & Network Safeguards                        -->
-    <!-- ============================================================== -->
     <policy name="WAR_Safeguards" class="Machine" displayName="$(string.WAR_Safeguards)" explainText="$(string.WAR_Safeguards_Help)" presentation="$(presentation.WAR_Safeguards)" key="Software\Policies\WinAutoRepair\Safeguards" valueName="Configured">
-      <parentCategory ref="WAR_Cat_Safeguards" />
-      <supportedOn ref="SUPPORTED_Win10_Win11_Server" />
+      <parentCategory ref="WAR_Root" />
+      <supportedOn ref="SUPPORTED_WAR_v30" />
       <enabledValue><decimal value="1" /></enabledValue>
       <disabledValue><decimal value="0" /></disabledValue>
       <elements>
-        <boolean id="RequireAcPower" valueName="RequireAcPower">
-          <trueValue><decimal value="1" /></trueValue>
-          <falseValue><decimal value="0" /></falseValue>
-        </boolean>
-        <decimal id="MinBatteryPercent" valueName="MinBatteryPercent" required="true" minValue="0" maxValue="100" />
-        <boolean id="PauseOnBatterySaver" valueName="PauseOnBatterySaver">
-          <trueValue><decimal value="1" /></trueValue>
-          <falseValue><decimal value="0" /></falseValue>
-        </boolean>
-        <boolean id="SkipDismOnMeteredNetwork" valueName="SkipDismOnMeteredNetwork">
-          <trueValue><decimal value="1" /></trueValue>
-          <falseValue><decimal value="0" /></falseValue>
-        </boolean>
-        <decimal id="MinFreeSpaceGB" valueName="MinFreeSpaceGB" required="true" minValue="0" maxValue="200" />
-        <boolean id="DeferRepairIfRebootPending" valueName="DeferRepairIfRebootPending">
-          <trueValue><decimal value="1" /></trueValue>
-          <falseValue><decimal value="0" /></falseValue>
-        </boolean>
-        <enum id="ProcessPriority" valueName="ProcessPriority" required="true">
-          <item displayName="$(string.Priority_BelowNormal)"><value><decimal value="1" /></value></item>
-          <item displayName="$(string.Priority_Idle)"><value><decimal value="2" /></value></item>
-          <item displayName="$(string.Priority_Normal)"><value><decimal value="3" /></value></item>
-        </enum>
-        <decimal id="MaxCycleMinutes" valueName="MaxCycleMinutes" required="true" minValue="30" maxValue="720" />
+        <boolean id="RequireAcPower" valueName="RequireAcPower"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
+        <decimal id="MinBatteryPercent" valueName="MinBatteryPercent" minValue="0" maxValue="100" required="true" />
+        <boolean id="PauseOnBatterySaver" valueName="PauseOnBatterySaver"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
+        <boolean id="SkipDismOnMeteredNetwork" valueName="SkipDismOnMeteredNetwork"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
       </elements>
     </policy>
-
-    <!-- ============================================================== -->
-    <!-- 05 - System Integrity Repair (DISM & SFC)                      -->
-    <!-- ============================================================== -->
-    <policy name="WAR_RepairStrategy" class="Machine" displayName="$(string.WAR_RepairStrategy)" explainText="$(string.WAR_RepairStrategy_Help)" presentation="$(presentation.WAR_RepairStrategy)" key="Software\Policies\WinAutoRepair\Repair" valueName="Configured">
-      <parentCategory ref="WAR_Cat_Repair" />
-      <supportedOn ref="SUPPORTED_Win10_Win11_Server" />
+    <policy name="WAR_Repair" class="Machine" displayName="$(string.WAR_Repair)" explainText="$(string.WAR_Repair_Help)" presentation="$(presentation.WAR_Repair)" key="Software\Policies\WinAutoRepair\Repair" valueName="Configured">
+      <parentCategory ref="WAR_Root" />
+      <supportedOn ref="SUPPORTED_WAR_v30" />
       <enabledValue><decimal value="1" /></enabledValue>
       <disabledValue><decimal value="0" /></disabledValue>
       <elements>
-        <enum id="ExecutionOrder" valueName="ExecutionOrder" required="true">
-          <item displayName="$(string.Order_CleanupDismSfc)"><value><decimal value="1" /></value></item>
-          <item displayName="$(string.Order_DismSfcCleanup)"><value><decimal value="2" /></value></item>
-          <item displayName="$(string.Order_AdaptiveSmart)"><value><decimal value="3" /></value></item>
-          <item displayName="$(string.Order_SfcDismCleanup)"><value><decimal value="4" /></value></item>
-        </enum>
-      </elements>
-    </policy>
-
-    <policy name="WAR_Dism" class="Machine" displayName="$(string.WAR_Dism)" explainText="$(string.WAR_Dism_Help)" presentation="$(presentation.WAR_Dism)" key="Software\Policies\WinAutoRepair\DISM" valueName="Enabled">
-      <parentCategory ref="WAR_Cat_Repair" />
-      <supportedOn ref="SUPPORTED_Win10_Win11_Server" />
-      <enabledValue><decimal value="1" /></enabledValue>
-      <disabledValue><decimal value="0" /></disabledValue>
-      <elements>
-        <enum id="Mode" valueName="Mode" required="true">
-          <item displayName="$(string.DismMode_Check)"><value><decimal value="1" /></value></item>
-          <item displayName="$(string.DismMode_Scan)"><value><decimal value="2" /></value></item>
-          <item displayName="$(string.DismMode_Restore)"><value><decimal value="3" /></value></item>
-          <item displayName="$(string.DismMode_Smart)"><value><decimal value="4" /></value></item>
-        </enum>
         <text id="RepairSource" valueName="RepairSource" maxLength="1024" />
-        <boolean id="LimitAccess" valueName="LimitAccess">
-          <trueValue><decimal value="1" /></trueValue>
-          <falseValue><decimal value="0" /></falseValue>
-        </boolean>
-        <decimal id="TimeoutMinutes" valueName="TimeoutMinutes" required="true" minValue="10" maxValue="360" />
+        <boolean id="LimitAccess" valueName="LimitAccess"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
       </elements>
     </policy>
-
-    <policy name="WAR_WinSxSCleanup" class="Machine" displayName="$(string.WAR_WinSxSCleanup)" explainText="$(string.WAR_WinSxSCleanup_Help)" presentation="$(presentation.WAR_WinSxSCleanup)" key="Software\Policies\WinAutoRepair\WinSxSCleanup" valueName="Enabled">
-      <parentCategory ref="WAR_Cat_Repair" />
-      <supportedOn ref="SUPPORTED_Win10_Win11_Server" />
+    <policy name="WAR_Cleanup" class="Machine" displayName="$(string.WAR_Cleanup)" explainText="$(string.WAR_Cleanup_Help)" presentation="$(presentation.WAR_Cleanup)" key="Software\Policies\WinAutoRepair\Cleanup" valueName="Configured">
+      <parentCategory ref="WAR_Root" />
+      <supportedOn ref="SUPPORTED_WAR_v30" />
       <enabledValue><decimal value="1" /></enabledValue>
       <disabledValue><decimal value="0" /></disabledValue>
       <elements>
-        <boolean id="ResetBase" valueName="ResetBase">
-          <trueValue><decimal value="1" /></trueValue>
-          <falseValue><decimal value="0" /></falseValue>
-        </boolean>
-        <decimal id="MinIntervalDays" valueName="MinIntervalDays" required="true" minValue="0" maxValue="180" />
-        <decimal id="TimeoutMinutes" valueName="TimeoutMinutes" required="true" minValue="10" maxValue="360" />
-      </elements>
-    </policy>
-
-    <policy name="WAR_Sfc" class="Machine" displayName="$(string.WAR_Sfc)" explainText="$(string.WAR_Sfc_Help)" presentation="$(presentation.WAR_Sfc)" key="Software\Policies\WinAutoRepair\SFC" valueName="Enabled">
-      <parentCategory ref="WAR_Cat_Repair" />
-      <supportedOn ref="SUPPORTED_Win10_Win11_Server" />
-      <enabledValue><decimal value="1" /></enabledValue>
-      <disabledValue><decimal value="0" /></disabledValue>
-      <elements>
-        <enum id="Mode" valueName="Mode" required="true">
-          <item displayName="$(string.SfcMode_ScanNow)"><value><decimal value="1" /></value></item>
-          <item displayName="$(string.SfcMode_VerifyOnly)"><value><decimal value="2" /></value></item>
-        </enum>
-        <boolean id="RetryAfterDism" valueName="RetryAfterDism">
-          <trueValue><decimal value="1" /></trueValue>
-          <falseValue><decimal value="0" /></falseValue>
-        </boolean>
-        <decimal id="TimeoutMinutes" valueName="TimeoutMinutes" required="true" minValue="10" maxValue="240" />
-      </elements>
-    </policy>
-
-    <!-- ============================================================== -->
-    <!-- 06 - Silent Disk Cleanup (Cleanmgr & System Profiles)          -->
-    <!-- ============================================================== -->
-    <policy name="WAR_Cleanmgr" class="Machine" displayName="$(string.WAR_Cleanmgr)" explainText="$(string.WAR_Cleanmgr_Help)" presentation="$(presentation.WAR_Cleanmgr)" key="Software\Policies\WinAutoRepair\Cleanmgr" valueName="Enabled">
-      <parentCategory ref="WAR_Cat_Cleanup" />
-      <supportedOn ref="SUPPORTED_Win10_Win11_Server" />
-      <enabledValue><decimal value="1" /></enabledValue>
-      <disabledValue><decimal value="0" /></disabledValue>
-      <elements>
-        <boolean id="TemporarySetupFiles" valueName="TemporarySetupFiles"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
-        <boolean id="DownloadedProgramFiles" valueName="DownloadedProgramFiles"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
-        <boolean id="InternetCacheFiles" valueName="InternetCacheFiles"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
-        <boolean id="WindowsErrorReporting" valueName="WindowsErrorReporting"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
-        <boolean id="DeliveryOptimization" valueName="DeliveryOptimization"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
-        <boolean id="TemporaryFiles" valueName="TemporaryFiles"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
-        <boolean id="ThumbnailCache" valueName="ThumbnailCache"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
-        <boolean id="DirectXShaderCache" valueName="DirectXShaderCache"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
-        <boolean id="WindowsDefender" valueName="WindowsDefender"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
-        <boolean id="SetupLogFiles" valueName="SetupLogFiles"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
-        <boolean id="MemoryDumps" valueName="MemoryDumps"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
-        <boolean id="OldChkDskFiles" valueName="OldChkDskFiles"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
-        <boolean id="RetailDemo" valueName="RetailDemo"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
-        <boolean id="ActiveSetupTemp" valueName="ActiveSetupTemp"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
-        <boolean id="BranchCache" valueName="BranchCache"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
-        <boolean id="FeedbackHub" valueName="FeedbackHub"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
-        <boolean id="DiagnosticDataViewer" valueName="DiagnosticDataViewer"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
-        <boolean id="OfflinePages" valueName="OfflinePages"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
-        <boolean id="TemporarySyncFiles" valueName="TemporarySyncFiles"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
-        <boolean id="ContentIndexer" valueName="ContentIndexer"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
-        <boolean id="UpdateCleanup" valueName="UpdateCleanup"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
+        <boolean id="TempFiles" valueName="TempFiles"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
+        <boolean id="BrowserCaches" valueName="BrowserCaches"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
+        <boolean id="WindowsUpdateFiles" valueName="WindowsUpdateFiles"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
+        <boolean id="ErrorReportsAndLogs" valueName="ErrorReportsAndLogs"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
+        <boolean id="SystemCaches" valueName="SystemCaches"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
         <boolean id="RecycleBin" valueName="RecycleBin"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
-        <boolean id="DeviceDriverPackages" valueName="DeviceDriverPackages"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
-        <boolean id="LanguagePacks" valueName="LanguagePacks"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
-        <boolean id="UserFileVersions" valueName="UserFileVersions"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
-        <boolean id="UpgradeDiscardedFiles" valueName="UpgradeDiscardedFiles"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
-        <boolean id="WindowsESDFiles" valueName="WindowsESDFiles"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
-        <boolean id="PreviousInstallations" valueName="PreviousInstallations"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
-        <decimal id="TimeoutMinutes" valueName="TimeoutMinutes" required="true" minValue="5" maxValue="240" />
+        <decimal id="RecycleBinMinAgeDays" valueName="RecycleBinMinAgeDays" minValue="0" maxValue="365" required="true" />
+        <boolean id="PreviousWindowsInstallation" valueName="PreviousWindowsInstallation"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
+        <boolean id="DriverPackages" valueName="DriverPackages"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
+        <boolean id="ResetBase" valueName="ResetBase"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
+        <decimal id="MinFileAgeDays" valueName="MinFileAgeDays" minValue="0" maxValue="30" required="true" />
       </elements>
     </policy>
-
-    <policy name="WAR_ProfileCleanup" class="Machine" displayName="$(string.WAR_ProfileCleanup)" explainText="$(string.WAR_ProfileCleanup_Help)" presentation="$(presentation.WAR_ProfileCleanup)" key="Software\Policies\WinAutoRepair\ProfileCleanup" valueName="Enabled">
-      <parentCategory ref="WAR_Cat_Cleanup" />
-      <supportedOn ref="SUPPORTED_Win10_Win11_Server" />
-      <enabledValue><decimal value="1" /></enabledValue>
-      <disabledValue><decimal value="0" /></disabledValue>
-      <elements>
-        <boolean id="RecycleBinAllUsers" valueName="RecycleBinAllUsers"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
-        <decimal id="RecycleBinMinAgeDays" valueName="RecycleBinMinAgeDays" required="true" minValue="0" maxValue="365" />
-        <boolean id="UserTempAllProfiles" valueName="UserTempAllProfiles"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
-        <boolean id="WindowsTemp" valueName="WindowsTemp"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
-        <decimal id="TempMinAgeDays" valueName="TempMinAgeDays" required="true" minValue="1" maxValue="365" />
-        <boolean id="SoftwareDistributionCache" valueName="SoftwareDistributionCache"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
-        <decimal id="SoftwareDistributionAgeDays" valueName="SoftwareDistributionAgeDays" required="true" minValue="7" maxValue="365" />
-      </elements>
-    </policy>
-
-    <!-- ============================================================== -->
-    <!-- 07 - Intune IME Logs, Telemetry & Post-Repair Restart          -->
-    <!-- ============================================================== -->
-    <policy name="WAR_Logging" class="Machine" displayName="$(string.WAR_Logging)" explainText="$(string.WAR_Logging_Help)" presentation="$(presentation.WAR_Logging)" key="Software\Policies\WinAutoRepair\Logging" valueName="Configured">
-      <parentCategory ref="WAR_Cat_Logging" />
-      <supportedOn ref="SUPPORTED_Win10_Win11_Server" />
-      <enabledValue><decimal value="1" /></enabledValue>
-      <disabledValue><decimal value="0" /></disabledValue>
-      <elements>
-        <enum id="Level" valueName="Level" required="true">
-          <item displayName="$(string.LogLevel_Normal)"><value><decimal value="1" /></value></item>
-          <item displayName="$(string.LogLevel_Verbose)"><value><decimal value="2" /></value></item>
-        </enum>
-        <decimal id="MaxLogSizeMB" valueName="MaxLogSizeMB" required="true" minValue="1" maxValue="50" />
-        <decimal id="MaxLogArchives" valueName="MaxLogArchives" required="true" minValue="1" maxValue="10" />
-        <boolean id="WriteEventLog" valueName="WriteEventLog"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
-        <boolean id="ExportSfcCbsLog" valueName="ExportSfcCbsLog"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
-        <boolean id="ExportDismLog" valueName="ExportDismLog"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
-        <boolean id="ExportJsonSummary" valueName="ExportJsonSummary"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
-        <text id="CustomLogDirectory" valueName="CustomLogDirectory" maxLength="260" />
-      </elements>
-    </policy>
-
-    <policy name="WAR_Reboot" class="Machine" displayName="$(string.WAR_Reboot)" explainText="$(string.WAR_Reboot_Help)" presentation="$(presentation.WAR_Reboot)" key="Software\Policies\WinAutoRepair\Reboot" valueName="Configured">
-      <parentCategory ref="WAR_Cat_Logging" />
-      <supportedOn ref="SUPPORTED_Win10_Win11_Server" />
-      <enabledValue><decimal value="1" /></enabledValue>
-      <disabledValue><decimal value="0" /></disabledValue>
-      <elements>
-        <enum id="Behavior" valueName="Behavior" required="true">
-          <item displayName="$(string.Reboot_Never)"><value><decimal value="0" /></value></item>
-          <item displayName="$(string.Reboot_NoUser)"><value><decimal value="1" /></value></item>
-          <item displayName="$(string.Reboot_Countdown)"><value><decimal value="2" /></value></item>
-        </enum>
-        <decimal id="CountdownMinutes" valueName="CountdownMinutes" required="true" minValue="5" maxValue="1440" />
-        <text id="CustomMessage" valueName="CustomMessage" maxLength="400" />
-      </elements>
-    </policy>
-
-    <!-- ============================================================== -->
-    <!-- 08 - Agent Self-Update (WinAutoRepair.msi)                     -->
-    <!-- ============================================================== -->
     <policy name="WAR_SelfUpdate" class="Machine" displayName="$(string.WAR_SelfUpdate)" explainText="$(string.WAR_SelfUpdate_Help)" presentation="$(presentation.WAR_SelfUpdate)" key="Software\Policies\WinAutoRepair\SelfUpdate" valueName="Enabled">
-      <parentCategory ref="WAR_Cat_SelfUpdate" />
-      <supportedOn ref="SUPPORTED_WAR_v21" />
+      <parentCategory ref="WAR_Root" />
+      <supportedOn ref="SUPPORTED_WAR_v30" />
       <enabledValue><decimal value="1" /></enabledValue>
       <disabledValue><decimal value="0" /></disabledValue>
       <elements>
-        <enum id="Mode" valueName="Mode" required="true">
-          <item displayName="$(string.SU_Mode_Install)"><value><decimal value="1" /></value></item>
-          <item displayName="$(string.SU_Mode_Notify)"><value><decimal value="2" /></value></item>
-        </enum>
-        <enum id="SourceType" valueName="SourceType" required="true">
-          <item displayName="$(string.SU_Source_GitHub)"><value><decimal value="1" /></value></item>
-          <item displayName="$(string.SU_Source_Https)"><value><decimal value="2" /></value></item>
-          <item displayName="$(string.SU_Source_Share)"><value><decimal value="3" /></value></item>
-        </enum>
         <text id="Source" valueName="Source" maxLength="1024" />
-        <enum id="Channel" valueName="Channel" required="true">
-          <item displayName="$(string.SU_Channel_Stable)"><value><decimal value="1" /></value></item>
-          <item displayName="$(string.SU_Channel_Prerelease)"><value><decimal value="2" /></value></item>
-        </enum>
         <text id="TargetVersion" valueName="TargetVersion" maxLength="32" />
-        <text id="ExpectedSha256" valueName="ExpectedSha256" maxLength="64" />
-        <boolean id="RequireSignature" valueName="RequireSignature">
-          <trueValue><decimal value="1" /></trueValue>
-          <falseValue><decimal value="0" /></falseValue>
-        </boolean>
-        <text id="SignerThumbprint" valueName="SignerThumbprint" maxLength="64" />
-        <text id="ProxyUrl" valueName="ProxyUrl" maxLength="512" />
-        <boolean id="RespectSafeguards" valueName="RespectSafeguards">
-          <trueValue><decimal value="1" /></trueValue>
-          <falseValue><decimal value="0" /></falseValue>
-        </boolean>
-        <boolean id="DeferOnMeteredNetwork" valueName="DeferOnMeteredNetwork">
-          <trueValue><decimal value="1" /></trueValue>
-          <falseValue><decimal value="0" /></falseValue>
-        </boolean>
-        <boolean id="CatchUpIfMissed" valueName="CatchUpIfMissed">
-          <trueValue><decimal value="1" /></trueValue>
-          <falseValue><decimal value="0" /></falseValue>
-        </boolean>
-      </elements>
-    </policy>
-
-    <policy name="WAR_SelfUpdateSchedule" class="Machine" displayName="$(string.WAR_SelfUpdateSchedule)" explainText="$(string.WAR_SelfUpdateSchedule_Help)" presentation="$(presentation.WAR_SelfUpdateSchedule)" key="Software\Policies\WinAutoRepair\SelfUpdate\Schedule" valueName="Configured">
-      <parentCategory ref="WAR_Cat_SelfUpdate" />
-      <supportedOn ref="SUPPORTED_WAR_v21" />
-      <enabledValue><decimal value="1" /></enabledValue>
-      <disabledValue><decimal value="0" /></disabledValue>
-      <elements>
-        <enum id="Frequency" valueName="Frequency" required="true">
-          <item displayName="$(string.Freq_Daily)"><value><decimal value="1" /></value></item>
-          <item displayName="$(string.Freq_Weekly)"><value><decimal value="2" /></value></item>
-          <item displayName="$(string.Freq_Biweekly)"><value><decimal value="3" /></value></item>
-          <item displayName="$(string.Freq_MonthlyDay)"><value><decimal value="4" /></value></item>
-          <item displayName="$(string.Freq_MonthlyNthWeekday)"><value><decimal value="5" /></value></item>
-          <item displayName="$(string.Freq_Interval)"><value><decimal value="6" /></value></item>
-        </enum>
-        <decimal id="Hour" valueName="Hour" required="true" minValue="0" maxValue="23" />
-        <decimal id="Minute" valueName="Minute" required="true" minValue="0" maxValue="59" />
+        <text id="SignerThumbprint" valueName="SignerThumbprint" maxLength="128" />
+        <enum id="Frequency" valueName="Frequency" required="true"><item displayName="$(string.SU_Freq_Daily)"><value><decimal value="1" /></value></item><item displayName="$(string.SU_Freq_Weekly)"><value><decimal value="2" /></value></item><item displayName="$(string.SU_Freq_Biweekly)"><value><decimal value="3" /></value></item><item displayName="$(string.SU_Freq_MonthlyDay)"><value><decimal value="4" /></value></item><item displayName="$(string.SU_Freq_MonthlyNth)"><value><decimal value="5" /></value></item><item displayName="$(string.SU_Freq_Interval)"><value><decimal value="6" /></value></item></enum>
+        <decimal id="Hour" valueName="Hour" minValue="0" maxValue="23" required="true" />
+        <decimal id="Minute" valueName="Minute" minValue="0" maxValue="59" required="true" />
         <boolean id="Sunday" valueName="Sunday"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
         <boolean id="Monday" valueName="Monday"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
         <boolean id="Tuesday" valueName="Tuesday"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
@@ -443,18 +125,21 @@
         <boolean id="Thursday" valueName="Thursday"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
         <boolean id="Friday" valueName="Friday"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
         <boolean id="Saturday" valueName="Saturday"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
-        <decimal id="DayOfMonth" valueName="DayOfMonth" required="true" minValue="1" maxValue="31" />
-        <enum id="MonthlyWeekOrdinal" valueName="MonthlyWeekOrdinal" required="true">
-          <item displayName="$(string.Ordinal_First)"><value><decimal value="1" /></value></item>
-          <item displayName="$(string.Ordinal_Second)"><value><decimal value="2" /></value></item>
-          <item displayName="$(string.Ordinal_Third)"><value><decimal value="3" /></value></item>
-          <item displayName="$(string.Ordinal_Fourth)"><value><decimal value="4" /></value></item>
-          <item displayName="$(string.Ordinal_Last)"><value><decimal value="5" /></value></item>
-        </enum>
-        <decimal id="RandomJitterMinutes" valueName="RandomJitterMinutes" required="true" minValue="0" maxValue="240" />
-        <decimal id="IntervalHours" valueName="IntervalHours" required="true" minValue="1" maxValue="168" />
+        <decimal id="DayOfMonth" valueName="DayOfMonth" minValue="1" maxValue="31" required="true" />
+        <enum id="MonthlyWeekOrdinal" valueName="MonthlyWeekOrdinal" required="true"><item displayName="$(string.SU_Ord_1)"><value><decimal value="1" /></value></item><item displayName="$(string.SU_Ord_2)"><value><decimal value="2" /></value></item><item displayName="$(string.SU_Ord_3)"><value><decimal value="3" /></value></item><item displayName="$(string.SU_Ord_4)"><value><decimal value="4" /></value></item><item displayName="$(string.SU_Ord_5)"><value><decimal value="5" /></value></item></enum>
+        <decimal id="IntervalHours" valueName="IntervalHours" minValue="1" maxValue="168" required="true" />
+        <decimal id="RandomJitterMinutes" valueName="RandomJitterMinutes" minValue="0" maxValue="240" required="true" />
+        <boolean id="CatchUpIfMissed" valueName="CatchUpIfMissed"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
       </elements>
     </policy>
-
+    <policy name="WAR_UninstallProtection" class="Machine" displayName="$(string.WAR_UninstallProtection)" explainText="$(string.WAR_UninstallProtection_Help)" presentation="$(presentation.WAR_UninstallProtection)" key="Software\Policies\WinAutoRepair\UninstallProtection" valueName="Enabled">
+      <parentCategory ref="WAR_Root" />
+      <supportedOn ref="SUPPORTED_WAR_v30" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+      <elements>
+        <text id="Password" valueName="Password" maxLength="128" />
+      </elements>
+    </policy>
   </policies>
 </policyDefinitions>

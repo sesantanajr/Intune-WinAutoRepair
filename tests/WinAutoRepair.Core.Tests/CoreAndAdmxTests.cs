@@ -39,69 +39,37 @@ namespace WinAutoRepair.Core.Tests
         public List<string> Calls { get; } = new List<string>();
         public Func<string, CancellationToken, StepExecutionResult> OnDism { get; set; }
         public Func<bool, CancellationToken, StepExecutionResult> OnSfc { get; set; }
-        public Func<CancellationToken, StepExecutionResult> OnCleanmgr { get; set; }
-        public Func<CancellationToken, StepExecutionResult> OnProfileCleanup { get; set; }
-        public int RebootActionsTriggered { get; private set; }
 
-        public StepExecutionResult RunDism(EffectivePolicy policy, string operation, string logDir, CancellationToken ct)
+        public StepExecutionResult RunDism(EffectivePolicy policy, string operation, CancellationToken ct)
         {
             Calls.Add("DISM:" + operation);
             if (OnDism != null) return OnDism(operation, ct);
             return new StepExecutionResult
             {
-                StepId = "DISM_" + operation,
                 DisplayName = "DISM " + operation,
                 Status = "Success",
-                HealthCode = operation == "RestoreHealth" ? "Repaired" : "Healthy",
+                HealthCode = operation == "RestoreHealth" ? "Repaired" : operation == "ScanHealth" ? "Healthy" : "",
                 Duration = TimeSpan.FromSeconds(5)
             };
         }
 
-        public StepExecutionResult RunSfc(EffectivePolicy policy, bool auditOverride, string logDir, CancellationToken ct)
+        public StepExecutionResult RunSfc(bool verifyOnly, CancellationToken ct, bool appendLog = false)
         {
-            Calls.Add(auditOverride ? "SFC:VerifyOnly" : "SFC:" + policy.Sfc.Mode);
-            if (OnSfc != null) return OnSfc(auditOverride, ct);
-            return new StepExecutionResult
-            {
-                StepId = "SFC",
-                DisplayName = "SFC /scannow",
-                Status = "Success",
-                HealthCode = "NoViolations",
-                Duration = TimeSpan.FromSeconds(4)
-            };
+            Calls.Add(verifyOnly ? "SFC:VerifyOnly" : "SFC:ScanNow");
+            if (OnSfc != null) return OnSfc(verifyOnly, ct);
+            return new StepExecutionResult { DisplayName = "SFC", Status = "Success", HealthCode = "NoViolations", Duration = TimeSpan.FromSeconds(4) };
+        }
+
+        public StepExecutionResult RunFileCleanup(EffectivePolicy policy, bool dryRun, CancellationToken ct)
+        {
+            Calls.Add(dryRun ? "FileCleanup:DryRun" : "FileCleanup");
+            return new StepExecutionResult { DisplayName = "Disk cleanup", Status = "Success", FreedBytes = 120 * 1024 * 1024L };
         }
 
         public StepExecutionResult RunCleanmgr(EffectivePolicy policy, CancellationToken ct)
         {
             Calls.Add("Cleanmgr");
-            if (OnCleanmgr != null) return OnCleanmgr(ct);
-            return new StepExecutionResult
-            {
-                StepId = "Cleanmgr",
-                DisplayName = "Limpeza de Disco (cleanmgr)",
-                Status = "Success",
-                FreedBytes = 250 * 1024 * 1024L,
-                Duration = TimeSpan.FromSeconds(3)
-            };
-        }
-
-        public StepExecutionResult RunProfileCleanup(EffectivePolicy policy, CancellationToken ct)
-        {
-            Calls.Add("ProfileCleanup");
-            if (OnProfileCleanup != null) return OnProfileCleanup(ct);
-            return new StepExecutionResult
-            {
-                StepId = "ProfileCleanup",
-                DisplayName = "Limpeza multiusuário",
-                Status = "Success",
-                FreedBytes = 120 * 1024 * 1024L,
-                Duration = TimeSpan.FromSeconds(1)
-            };
-        }
-
-        public void HandleRebootPolicy(EffectivePolicy policy, ISystemInspector inspector)
-        {
-            RebootActionsTriggered++;
+            return new StepExecutionResult { DisplayName = "Disk Cleanup handlers", Status = "Success", FreedBytes = 250 * 1024 * 1024L };
         }
     }
 
@@ -119,7 +87,7 @@ namespace WinAutoRepair.Core.Tests
         }
 
         [Fact]
-        public void Admx_And_Both_Admls_Have_100Percent_Parity_With_CSharp_PolicySchema()
+        public void Admx_And_EnUs_Adml_Have_100Percent_Parity_With_CSharp_PolicySchema()
         {
             string root = FindRepoRoot();
             string admxPath = Path.Combine(root, "ADMX", "WinAutoRepair.admx");
@@ -128,7 +96,7 @@ namespace WinAutoRepair.Core.Tests
             string admxRaw = File.ReadAllText(admxPath, Encoding.UTF8);
             XDocument admx = XDocument.Parse(admxRaw);
 
-            // Sem dependencias externas (<using>)
+            // No external dependencies (<using>)
             Assert.Empty(admx.Descendants(GpNs + "using"));
             Assert.DoesNotContain("windows:SUPPORTED", admxRaw, StringComparison.OrdinalIgnoreCase);
 
@@ -179,12 +147,12 @@ namespace WinAutoRepair.Core.Tests
                     }
                     else
                     {
-                        Assert.Fail($"Elemento ADMX inesperado para ingestão Intune: {local}");
+                        Assert.Fail($"Unexpected ADMX element for Intune ingestion: {local}");
                     }
                 }
             }
 
-            // Verifica correspondência 1:1 com PolicyLoader.Schema
+            // 1:1 match with PolicyLoader.Schema
             var csharpFields = PolicyLoader.Schema.ToDictionary(
                 f => $"{f.SubKey}|{f.ValueName}",
                 f => f,
@@ -193,7 +161,7 @@ namespace WinAutoRepair.Core.Tests
             Assert.Equal(admxFields.Count, csharpFields.Count);
             foreach (var kv in admxFields)
             {
-                Assert.True(csharpFields.TryGetValue(kv.Key, out PolicySchemaField sf), $"Campo '{kv.Key}' ausente no C# PolicyLoader.Schema");
+                Assert.True(csharpFields.TryGetValue(kv.Key, out PolicySchemaField sf), $"Field '{kv.Key}' missing from PolicyLoader.Schema");
                 Assert.Equal(kv.Value.Type, sf.FieldType);
                 if (kv.Value.Min.HasValue)
                 {
@@ -202,11 +170,12 @@ namespace WinAutoRepair.Core.Tests
                 }
             }
 
-            // Verifica ambos ADML (en-US e pt-BR) incluindo valores padrao das apresentacoes
+            // English-only ADMX/ADML in 3.0
+            Assert.Equal(new[] { "en-US" }, Directory.GetDirectories(Path.Combine(root, "ADMX")).Select(Path.GetFileName).ToArray());
             var stringRefs = Regex.Matches(admxRaw, @"\$\(string\.([A-Za-z0-9_]+)\)")
                 .Cast<Match>().Select(m => m.Groups[1].Value).ToHashSet(StringComparer.Ordinal);
 
-            foreach (string lang in new[] { "en-US", "pt-BR" })
+            foreach (string lang in new[] { "en-US" })
             {
                 string admlPath = Path.Combine(root, "ADMX", lang, "WinAutoRepair.adml");
                 string admlRaw = File.ReadAllText(admlPath, Encoding.UTF8);
@@ -268,84 +237,73 @@ namespace WinAutoRepair.Core.Tests
         {
             var store = new DictionaryPolicyValueProvider();
 
-            // Not Configured -> Resilience, DISM, SFC sao habilitados por padrao; Agent e Cleanmgr desligados
-            EffectivePolicy defPol = PolicyLoader.Load(store);
-            Assert.False(defPol.Agent.Enabled);
-            Assert.True(defPol.Resilience.Enabled);
-            Assert.True(defPol.Resilience.CatchUpIfOff);
-            Assert.True(defPol.Resilience.ResumeOnInterruption);
-            Assert.True(defPol.Dism.Enabled);
-            Assert.True(defPol.Sfc.Enabled);
-            Assert.False(defPol.Cleanmgr.Enabled);
+            // Not configured: maintenance off, safe cleanup groups on, big groups off, battery-friendly safeguards
+            EffectivePolicy def = PolicyLoader.Load(store);
+            Assert.False(def.Agent.Enabled);
+            Assert.Equal(AgentOperationMode.Full, def.Agent.OperationMode);
+            Assert.True(def.Schedule.CatchUpIfMissed);
+            Assert.Equal(new[] { CleanupGroup.TempFiles, CleanupGroup.BrowserCaches, CleanupGroup.WindowsUpdateFiles, CleanupGroup.ErrorReportsAndLogs, CleanupGroup.SystemCaches, CleanupGroup.RecycleBin },
+                def.Cleanup.EnabledGroups());
+            Assert.False(def.Safeguards.RequireAcPower);
+            Assert.Equal(20, def.Safeguards.MinBatteryPercent);
+            Assert.False(def.SelfUpdate.Enabled);
+            Assert.False(def.UninstallProtection.IsActive);
 
-            // Explicitamente Disabled (Enabled = 0) em Resilience, DISM e SFC -> realmente desliga!
-            store.Set("Resilience", "Enabled", 0);
-            store.Set("DISM", "Enabled", 0);
-            store.Set("SFC", "Enabled", 0);
-            EffectivePolicy disPol = PolicyLoader.Load(store);
-            Assert.False(disPol.Resilience.Enabled);
-            Assert.False(disPol.Resilience.CatchUpIfOff);
-            Assert.False(disPol.Resilience.ResumeOnInterruption);
-            Assert.False(disPol.Dism.Enabled);
-            Assert.False(disPol.Sfc.Enabled);
+            // Cleanup policy enabled with explicit choices
+            store.Set("Cleanup", "Configured", 1);
+            store.Set("Cleanup", "BrowserCaches", 0);
+            store.Set("Cleanup", "PreviousWindowsInstallation", 1);
+            store.Set("Cleanup", "RecycleBinMinAgeDays", 999);
+            store.Set("Cleanup", "MinFileAgeDays", -4);
+            EffectivePolicy c = PolicyLoader.Load(store);
+            Assert.False(c.Cleanup.BrowserCaches);
+            Assert.True(c.Cleanup.PreviousWindowsInstallation);
+            Assert.Equal(365, c.Cleanup.RecycleBinMinAgeDays);
+            Assert.Equal(0, c.Cleanup.MinFileAgeDays);
 
-            // Clamping de limites
+            // Values under a policy that is Disabled/Not configured are ignored
+            store.Set("Cleanup", "Configured", 0);
+            Assert.True(PolicyLoader.Load(store).Cleanup.BrowserCaches);
+
+            // Clamping
             store.Set("Schedule", "Configured", 1);
             store.Set("Schedule", "Hour", 99);
             store.Set("Schedule", "Minute", -10);
+            store.Set("Schedule", "CatchUpIfMissed", 0);
             EffectivePolicy clamped = PolicyLoader.Load(store);
             Assert.Equal(23, clamped.Schedule.Hour);
             Assert.Equal(0, clamped.Schedule.Minute);
+            Assert.False(clamped.Schedule.CatchUpIfMissed);
         }
 
         [Fact]
-        public void ScheduleCalculator_Handles_All_5_Frequencies_And_MaintenanceWindows()
+        public void ScheduleCalculator_Handles_All_Frequencies()
         {
-            // 1) Daily
             var daily = new SchedulePolicy { Frequency = ScheduleFrequency.Daily, Hour = 2, Minute = 30 };
             Assert.Equal(new DateTime(2026, 12, 7, 2, 30, 0), ScheduleCalculator.GetLastOccurrence(daily, new DateTime(2026, 12, 7, 8, 0, 0)));
             Assert.Equal(new DateTime(2026, 12, 6, 2, 30, 0), ScheduleCalculator.GetLastOccurrence(daily, new DateTime(2026, 12, 7, 1, 0, 0)));
 
-            // 2) Weekly (Seg, Qua, Sex as 02:00)
-            var weekly = new SchedulePolicy
-            {
-                Frequency = ScheduleFrequency.Weekly,
-                Hour = 2,
-                Monday = true,
-                Wednesday = true,
-                Friday = true
-            };
-            // 2026-12-07 e segunda-feira
+            // Weekly Mon/Wed/Fri 02:00 (2026-12-07 is a Monday)
+            var weekly = new SchedulePolicy { Frequency = ScheduleFrequency.Weekly, Hour = 2, Monday = true, Wednesday = true, Friday = true };
             Assert.Equal(new DateTime(2026, 12, 7, 2, 0, 0), ScheduleCalculator.GetLastOccurrence(weekly, new DateTime(2026, 12, 7, 9, 0, 0)));
             Assert.Equal(new DateTime(2026, 12, 4, 2, 0, 0), ScheduleCalculator.GetLastOccurrence(weekly, new DateTime(2026, 12, 7, 1, 0, 0)));
             Assert.Equal(new DateTime(2026, 12, 9, 2, 0, 0), ScheduleCalculator.GetNextOccurrence(weekly, new DateTime(2026, 12, 7, 9, 0, 0)));
 
-            // 3) Biweekly (diferencia semanas alternadas)
             var biweekly = new SchedulePolicy { Frequency = ScheduleFrequency.Biweekly, Hour = 3, Wednesday = true };
             DateTime? occ1 = ScheduleCalculator.GetNextOccurrence(biweekly, new DateTime(2026, 12, 1, 0, 0, 0));
-            Assert.NotNull(occ1);
             DateTime? occ2 = ScheduleCalculator.GetNextOccurrence(biweekly, occ1.Value.AddMinutes(1));
-            Assert.NotNull(occ2);
             Assert.Equal(14, (occ2.Value - occ1.Value).TotalDays);
 
-            // 4) MonthlyDay com clamping de ultimo dia do mes (fevereiro comum 2027 e bissexto 2028)
             var monthlyLast = new SchedulePolicy { Frequency = ScheduleFrequency.MonthlyDay, Hour = 23, DayOfMonth = 31 };
             Assert.Equal(new DateTime(2027, 2, 28, 23, 0, 0), ScheduleCalculator.GetNextOccurrence(monthlyLast, new DateTime(2027, 2, 1, 0, 0, 0)));
             Assert.Equal(new DateTime(2028, 2, 29, 23, 0, 0), ScheduleCalculator.GetNextOccurrence(monthlyLast, new DateTime(2028, 2, 1, 0, 0, 0)));
 
-            // 5) MonthlyNthWeekday: 3a quarta-feira de dezembro de 2026 = 16/12/2026
+            // 3rd Wednesday of December 2026 = 16th
             var nth = new SchedulePolicy { Frequency = ScheduleFrequency.MonthlyNthWeekday, Hour = 12, Wednesday = true, MonthlyWeekOrdinal = 3 };
             Assert.Equal(new DateTime(2026, 12, 16, 12, 0, 0), ScheduleCalculator.GetNextOccurrence(nth, new DateTime(2026, 12, 1, 0, 0, 0)));
 
-            // MaintenanceWindow noturna (18h ate 07h) e diurna (11h ate 15h)
-            var nightWin = new MaintenanceWindowPolicy { Enabled = true, StartHour = 18, EndHour = 7 };
-            Assert.True(ScheduleCalculator.IsWithinMaintenanceWindow(nightWin, new DateTime(2026, 12, 7, 22, 0, 0)));
-            Assert.True(ScheduleCalculator.IsWithinMaintenanceWindow(nightWin, new DateTime(2026, 12, 7, 5, 30, 0)));
-            Assert.False(ScheduleCalculator.IsWithinMaintenanceWindow(nightWin, new DateTime(2026, 12, 7, 10, 0, 0)));
-
-            var dayWin = new MaintenanceWindowPolicy { Enabled = true, StartHour = 11, EndHour = 15 };
-            Assert.True(ScheduleCalculator.IsWithinMaintenanceWindow(dayWin, new DateTime(2026, 12, 7, 12, 0, 0)));
-            Assert.False(ScheduleCalculator.IsWithinMaintenanceWindow(dayWin, new DateTime(2026, 12, 7, 16, 0, 0)));
+            Assert.Equal("Monthly (3rd Wed) at 12:00, random delay up to 30 min", ScheduleCalculator.DescribeSchedule(nth));
+            Assert.Equal("Weekly (Tue) at 12:00, random delay up to 120 min", ScheduleCalculator.DescribeSchedule(SelfUpdateDefaults.CreateSchedule()));
         }
 
         [Fact]
@@ -359,90 +317,86 @@ namespace WinAutoRepair.Core.Tests
                 {
                     UtcNow = new DateTime(2026, 12, 7, 14, 0, 0, DateTimeKind.Utc),
                     BootTimeUtc = new DateTime(2026, 12, 7, 13, 30, 0, DateTimeKind.Utc),
-                    CurrentBootId = "BOOT-100"
+                    CurrentBootId = "B100"
                 };
                 var tools = new FakeToolExecutor();
-                var logger = new CmTraceLogger(echoConsole: false);
+                var logger = new CmTraceLogger(echoConsole: false, logDirectory: tmpLogs);
+                logger.Configure(verbose: true);
 
                 var policy = new EffectivePolicy();
                 policy.Agent.Enabled = true;
                 policy.Schedule.Frequency = ScheduleFrequency.Daily;
                 policy.Schedule.Hour = 2;
                 policy.Schedule.RandomJitterMinutes = 0;
-                policy.Cleanmgr.Enabled = true;
-                policy.Logging.CustomLogDirectory = tmpLogs;
-                logger.Configure(policy.Logging);
 
                 var orch = new MaintenanceOrchestrator(state, inspector, tools, logger, useGlobalMutex: false);
 
-                // Primeiro sync inicializa o baseline da janela atual; vamos simular que a ultima janela coberta foi 2 dias atras
+                // First sync sets the baseline; then pretend the last covered occurrence was two days ago
                 Assert.Null(orch.SyncPolicyAndEvaluate(policy));
                 state.SetUtcDate("LastCoveredOccurrenceUtc", inspector.UtcNow.AddDays(-2));
 
-                // Maquina estava desligada as 02:00 e ligou as 13:30 (ja passaram 30 min > BootDelayMinutes=5)
+                // Device was off at 02:00 and booted at 13:30 (30 min > 5 min boot delay)
                 PendingCyclePlan catchUpPlan = orch.SyncPolicyAndEvaluate(policy);
                 Assert.NotNull(catchUpPlan);
                 Assert.Equal("CatchUp", catchUpPlan.Reason);
 
-                // Simula reinicializacao do sistema NO MEIO do SFC (depois que Cleanmgr e DISM_RestoreHealth ja concluiram!)
+                // Windows shuts down during SFC, after cleanup and DISM finished
                 using (var shutdownCts = new CancellationTokenSource())
                 {
                     tools.OnSfc = (_, ct) =>
                     {
-                        shutdownCts.Cancel(); // Windows inicia desligamento durante o SFC!
-                        return new StepExecutionResult { StepId = "SFC", DisplayName = "SFC /scannow", Status = "Interrupted" };
+                        shutdownCts.Cancel();
+                        return new StepExecutionResult { DisplayName = "SFC", Status = "Interrupted" };
                     };
-
                     orch.ExecuteCycle(policy, catchUpPlan, shutdownCts.Token);
                 }
+                Assert.Equal(new[] { "FileCleanup", "Cleanmgr", "DISM:RestoreHealth", "SFC:ScanNow" }, tools.Calls);
 
-                // Verifica que o checkpoint salvou Cleanmgr e DISM_RestoreHealth e marcou estado Interrupted
                 Assert.Equal("Interrupted", state.GetString("RunState"));
-                HashSet<string> savedSteps = state.GetCompletedSteps();
-                Assert.Contains("Cleanmgr", savedSteps);
-                Assert.Contains("DISM_RestoreHealth", savedSteps);
-                Assert.DoesNotContain("SFC_Pass1", savedSteps);
+                HashSet<string> saved = state.GetCompletedSteps();
+                Assert.Contains("FileCleanup", saved);
+                Assert.Contains("Cleanmgr", saved);
+                Assert.Contains("DISM_RestoreHealth", saved);
+                Assert.DoesNotContain("SFC_Pass1", saved);
 
-                // Simula proximo boot (BOOT-101)
+                // Next boot
                 tools.Calls.Clear();
-                tools.OnSfc = null; // Desta vez o SFC termina normalmente!
+                tools.OnSfc = null;
                 inspector.BootTimeUtc = new DateTime(2026, 12, 7, 14, 10, 0, DateTimeKind.Utc);
-                inspector.CurrentBootId = "BOOT-101";
+                inspector.CurrentBootId = "B101";
 
-                // 2 minutos apos o boot (< BootDelayMinutes=5): aguarda estabilizacao
-                inspector.UtcNow = new DateTime(2026, 12, 7, 14, 12, 0, DateTimeKind.Utc);
+                inspector.UtcNow = new DateTime(2026, 12, 7, 14, 12, 0, DateTimeKind.Utc); // inside the boot delay
                 Assert.Null(orch.SyncPolicyAndEvaluate(policy));
 
-                // 6 minutos apos o boot: retoma usando checkpoint!
                 inspector.UtcNow = new DateTime(2026, 12, 7, 14, 16, 0, DateTimeKind.Utc);
                 PendingCyclePlan resumePlan = orch.SyncPolicyAndEvaluate(policy);
                 Assert.NotNull(resumePlan);
                 Assert.Equal("Resume", resumePlan.Reason);
-                Assert.True(resumePlan.IsResume);
                 Assert.Equal(1, resumePlan.ResumeAttemptNumber);
 
-                int rc = orch.ExecuteCycle(policy, resumePlan, CancellationToken.None);
-                Assert.Equal(0, rc);
+                Assert.Equal(0, orch.ExecuteCycle(policy, resumePlan, CancellationToken.None));
 
-                // Cleanmgr e DISM_RestoreHealth NAO foram repetidos — apenas o SFC pendente rodou!
-                Assert.Equal(new[] { "SFC:ScanNow" }, tools.Calls);
+                // Completed steps are not repeated; the component store cleanup runs once (first time)
+                Assert.Equal(new[] { "SFC:ScanNow", "DISM:StartComponentCleanup" }, tools.Calls);
                 Assert.Equal("Idle", state.GetString("RunState"));
                 Assert.Equal("Success", state.GetString("LastRunResult"));
 
-                // Verifica que WinAutoRepair.log (CMTrace com BOM) e WinAutoRepair-Summary.json (sem BOM) foram gerados
                 string mainLog = Path.Combine(tmpLogs, WarConstants.MainLogFileName);
                 string summaryJson = Path.Combine(tmpLogs, WarConstants.SummaryJsonFileName);
-                Assert.True(File.Exists(mainLog));
-                Assert.True(File.Exists(summaryJson));
-
-                byte[] logBytes = File.ReadAllBytes(mainLog);
-                Assert.Equal(new byte[] { 0xEF, 0xBB, 0xBF }, logBytes.Take(3).ToArray());
-
+                Assert.Equal(new byte[] { 0xEF, 0xBB, 0xBF }, File.ReadAllBytes(mainLog).Take(3).ToArray());
                 byte[] jsonBytes = File.ReadAllBytes(summaryJson);
                 Assert.Equal((byte)'{', jsonBytes[0]);
                 using JsonDocument doc = JsonDocument.Parse(jsonBytes);
-                Assert.Equal("2.0", doc.RootElement.GetProperty("schemaVersion").GetString());
+                Assert.Equal("3.0", doc.RootElement.GetProperty("schemaVersion").GetString());
                 Assert.Equal("Resume", doc.RootElement.GetProperty("lastRun").GetProperty("reason").GetString());
+
+                // The component store cleanup respects its 7-day interval
+                tools.Calls.Clear();
+                state.SetInt("PendingServiceTrigger", 1);
+                PendingCyclePlan trig = orch.SyncPolicyAndEvaluate(policy);
+                Assert.Equal("ServiceTrigger", trig.Reason);
+                orch.ExecuteCycle(policy, trig, CancellationToken.None);
+                Assert.Equal(new[] { "FileCleanup", "Cleanmgr", "DISM:RestoreHealth", "SFC:ScanNow" }, tools.Calls);
             }
             finally
             {
@@ -451,7 +405,7 @@ namespace WinAutoRepair.Core.Tests
         }
 
         [Fact]
-        public void Orchestrator_AntiLoop_Stops_After_MaxResumeAttempts_And_Handles_Adaptive_Escalation()
+        public void Orchestrator_AntiLoop_SfcSecondPass_Modes_Metered_And_PendingReboot()
         {
             string tmpLogs = Path.Combine(Path.GetTempPath(), "war-test2-" + Guid.NewGuid().ToString("N"));
             try
@@ -459,51 +413,78 @@ namespace WinAutoRepair.Core.Tests
                 var state = new InMemoryStateStore();
                 var inspector = new FakeSystemInspector();
                 var tools = new FakeToolExecutor();
-                var logger = new CmTraceLogger(echoConsole: false);
+                var logger = new CmTraceLogger(echoConsole: false, logDirectory: tmpLogs);
+                logger.Configure(verbose: false);
                 var policy = new EffectivePolicy();
                 policy.Agent.Enabled = true;
-                policy.Logging.CustomLogDirectory = tmpLogs;
-                logger.Configure(policy.Logging);
-
                 var orch = new MaintenanceOrchestrator(state, inspector, tools, logger, useGlobalMutex: false);
 
-                // 1) Simula ciclo que ja atingiu MaxResumeAttempts = 3
+                // 1) A cycle that already used its 3 resume attempts is closed, not retried
                 state.SetString("RunState", "Interrupted");
                 state.SetInt("ResumeAttempts", 3);
                 state.SetUtcDate("ActiveOccurrenceUtc", inspector.UtcNow.AddHours(-3));
-
                 Assert.Null(orch.SyncPolicyAndEvaluate(policy));
                 Assert.Equal("Idle", state.GetString("RunState"));
                 Assert.Equal("Interrupted", state.GetString("LastRunResult"));
                 Assert.Equal(0, state.GetInt("ResumeAttempts"));
 
-                // 2) Modo AdaptiveSmart: SFC encontra corrupcao nao reparada -> escalona para DISM RestoreHealth + 2a passagem SFC
-                policy.Repair.ExecutionOrder = RepairExecutionOrder.AdaptiveSmart;
+                // 2) On-demand repair only: SFC pass 1 cannot repair everything -> pass 2 after DISM fixes it
                 int sfcCount = 0;
                 tools.OnSfc = (_, _) =>
                 {
                     sfcCount++;
-                    return new StepExecutionResult
-                    {
-                        StepId = "SFC",
-                        DisplayName = "SFC /scannow",
-                        Status = sfcCount == 1 ? "Failed" : "Warning",
-                        HealthCode = sfcCount == 1 ? "Unrepaired" : "Repaired"
-                    };
+                    return new StepExecutionResult { DisplayName = "SFC", Status = sfcCount == 1 ? "Failed" : "Success", HealthCode = sfcCount == 1 ? "Unrepaired" : "NoViolations" };
                 };
-
                 policy.OnDemand.Enabled = true;
                 policy.OnDemand.RunToken = "INC-9001";
+                policy.OnDemand.Scope = AgentOperationMode.RepairOnly;
                 PendingCyclePlan onDemand = orch.SyncPolicyAndEvaluate(policy);
-                Assert.NotNull(onDemand);
                 Assert.Equal("OnDemand", onDemand.Reason);
-
-                orch.ExecuteCycle(policy, onDemand, CancellationToken.None);
-                Assert.Equal(new[] { "SFC:ScanNow", "DISM:RestoreHealth", "SFC:ScanNow" }, tools.Calls);
+                Assert.Equal(0, orch.ExecuteCycle(policy, onDemand, CancellationToken.None));
+                Assert.Equal(new[] { "DISM:RestoreHealth", "SFC:ScanNow", "SFC:ScanNow" }, tools.Calls);
+                Assert.Equal("Warning", state.GetString("LastRunResult"));
                 Assert.Equal("INC-9001", state.GetString("LastProcessedToken"));
+                Assert.Null(orch.SyncPolicyAndEvaluate(policy)); // same token never runs twice
 
-                // Mesmo token nao dispara novamente
-                Assert.Null(orch.SyncPolicyAndEvaluate(policy));
+                // 3) Audit: estimate + ScanHealth + verifyonly, nothing deleted
+                tools.Calls.Clear();
+                tools.OnSfc = null;
+                orch.ExecuteCycle(policy, new PendingCyclePlan { Reason = "Manual", EffectiveMode = AgentOperationMode.AuditOnly }, CancellationToken.None);
+                Assert.Equal(new[] { "FileCleanup:DryRun", "DISM:ScanHealth", "SFC:VerifyOnly" }, tools.Calls);
+
+                // 4) Metered network without a local source: ScanHealth only
+                tools.Calls.Clear();
+                inspector.Metered = true;
+                orch.ExecuteCycle(policy, new PendingCyclePlan { Reason = "Manual", EffectiveMode = AgentOperationMode.RepairOnly }, CancellationToken.None);
+                Assert.Equal(new[] { "DISM:ScanHealth", "SFC:ScanNow" }, tools.Calls);
+
+                // ...but a configured repair source is used even on a metered network
+                tools.Calls.Clear();
+                policy.Repair.RepairSource = @"WIM:\\srv\share\install.wim:3";
+                orch.ExecuteCycle(policy, new PendingCyclePlan { Reason = "Manual", EffectiveMode = AgentOperationMode.RepairOnly }, CancellationToken.None);
+                Assert.Equal(new[] { "DISM:RestoreHealth", "SFC:ScanNow" }, tools.Calls);
+
+                // 5) Pending restart: repair deferred, cleanup still runs; after the restart the repair runs
+                tools.Calls.Clear();
+                inspector.Metered = false;
+                inspector.PendingReboot.Add("CBS");
+                orch.ExecuteCycle(policy, new PendingCyclePlan { Reason = "Manual", EffectiveMode = AgentOperationMode.Full }, CancellationToken.None);
+                Assert.Equal(new[] { "FileCleanup", "Cleanmgr" }, tools.Calls);
+                Assert.NotNull(state.GetUtcDate("DeferredRepairSinceUtc"));
+
+                inspector.PendingReboot.Clear();
+                inspector.BootTimeUtc = inspector.UtcNow.AddMinutes(1);
+                inspector.UtcNow = inspector.UtcNow.AddMinutes(10);
+                PendingCyclePlan after = orch.SyncPolicyAndEvaluate(policy);
+                Assert.Equal("DeferredReboot", after.Reason);
+                Assert.Equal(AgentOperationMode.RepairOnly, after.EffectiveMode);
+
+                // 6) Battery below minimum: deferred with a stable reason, nothing runs
+                tools.Calls.Clear();
+                inspector.Power = new PowerSnapshot { HasBattery = true, OnAcPower = false, BatteryPercent = 9 };
+                orch.ExecuteCycle(policy, new PendingCyclePlan { Reason = "Manual" }, CancellationToken.None);
+                Assert.Empty(tools.Calls);
+                Assert.EndsWith("battery below the 20% minimum", state.GetString("LastDeferredReason"));
             }
             finally
             {

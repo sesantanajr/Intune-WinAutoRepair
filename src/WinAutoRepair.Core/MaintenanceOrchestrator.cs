@@ -46,11 +46,11 @@ namespace WinAutoRepair.Core
         public string LastPolicySync { get; set; }
         public string LastDeferredReason { get; set; }
         public string PendingSystemReboot { get; set; }
+        public bool UninstallProtection { get; set; }
         public string LogDirectory { get; set; }
         public string MainLogFile { get; set; }
         public string SummaryJsonFile { get; set; }
 
-        // Autoatualização do agente (v2.1)
         public bool SelfUpdateEnabled { get; set; }
         public string SelfUpdateMode { get; set; } = "-";
         public string SelfUpdateSource { get; set; } = "-";
@@ -62,27 +62,6 @@ namespace WinAutoRepair.Core
         public string SelfUpdateAvailableVersion { get; set; } = "-";
         public string SelfUpdateInProgress { get; set; } = "-";
         public string SelfUpdateDeferredReason { get; set; } = "-";
-    }
-
-    /// <summary>
-    /// Regras de energia compartilhadas pela manutenção e pela autoatualização.
-    /// Retorna null quando liberado ou um motivo ESTÁVEL (sem percentuais variáveis, para não poluir o log a cada 30s).
-    /// </summary>
-    public static class PowerGate
-    {
-        public static string Evaluate(SafeguardsPolicy safeguards, PowerSnapshot power)
-        {
-            if (safeguards == null || power == null || !power.HasBattery || power.OnAcPower)
-                return null;
-
-            if (safeguards.RequireAcPower)
-                return "dispositivo na bateria e a política exige tomada (AC) — aguardando conexão do carregador";
-            if (safeguards.PauseOnBatterySaver && power.BatterySaverOn)
-                return "economia de bateria ativa no Windows — aguardando desativação ou conexão à tomada";
-            if (safeguards.MinBatteryPercent > 0 && power.BatteryPercent < safeguards.MinBatteryPercent)
-                return $"carga da bateria abaixo do mínimo de {safeguards.MinBatteryPercent}% — aguardando recarga ou tomada";
-            return null;
-        }
     }
 
     public sealed class MaintenanceOrchestrator
@@ -113,7 +92,7 @@ namespace WinAutoRepair.Core
         public void NotifySystemWakeOrResume()
         {
             _lastWakeUtc = _inspector.UtcNow;
-            _log.Write("Service", "Evento de energia detectado (retomada de suspensão/hibernação/Inicialização Rápida).", WarLogSeverity.Verbose);
+            _log.Write("Service", "Power event (resume from sleep, hibernation or Fast Startup).", WarLogSeverity.Verbose);
         }
 
         public PendingCyclePlan SyncPolicyAndEvaluate(EffectivePolicy policy)
@@ -129,15 +108,15 @@ namespace WinAutoRepair.Core
             string prevSchedFp = _state.GetString("ScheduleFingerprint", "");
             if (!string.Equals(schedFp, prevSchedFp, StringComparison.Ordinal))
             {
-                // Ao configurar ou alterar o calendário, marca a ocorrência imediatamente anterior como base
-                // para não disparar execução retroativa surpresa no instante da mudança de horário.
+                // A new or changed schedule takes the previous occurrence as its baseline, so changing the time never
+                // triggers a surprise retroactive run.
                 DateTime? currentLastOcc = ScheduleCalculator.GetLastOccurrence(policy.Schedule, localNow);
                 if (currentLastOcc.HasValue)
                     _state.AdvanceCoveredOccurrence(currentLastOcc.Value.ToUniversalTime());
 
                 _state.SetString("ScheduleFingerprint", schedFp);
                 if (!string.IsNullOrEmpty(prevSchedFp))
-                    _log.Write("Policy", $"Calendário atualizado em tempo real: {ScheduleCalculator.DescribeSchedule(policy.Schedule)}.");
+                    _log.Write("Policy", $"Schedule changed: {ScheduleCalculator.DescribeSchedule(policy.Schedule)}.");
             }
 
             string polFp = policy.GetPolicyFingerprint();
@@ -145,40 +124,40 @@ namespace WinAutoRepair.Core
             if (!string.Equals(polFp, prevPolFp, StringComparison.Ordinal))
             {
                 _state.SetString("PolicyFingerprint", polFp);
-                _log.Write("Policy", $"Política sincronizada (Agente={(policy.Agent.Enabled ? "Ativo" : "Standby")}, Modo={policy.Agent.OperationMode}, Agendamento={ScheduleCalculator.DescribeSchedule(policy.Schedule)}).");
+                _log.Write("Policy", $"Policy applied (maintenance {(policy.Agent.Enabled ? "enabled" : "standby")}, mode {policy.Agent.OperationMode}, " +
+                                     $"schedule {ScheduleCalculator.DescribeSchedule(policy.Schedule)}, cleanup [{string.Join(", ", policy.Cleanup.EnabledGroups())}], " +
+                                     $"self-update {(policy.SelfUpdate.Enabled ? "on" : "off")}, uninstall protection {(policy.UninstallProtection.IsActive ? "on" : "off")}).");
             }
 
-            // Se outro processo (ex.: 'WinAutoRepair.exe run --force' no console interativo) detém o mutex global agora,
-            // não interfere no estado em andamento.
+            // Another process (for example 'WinAutoRepair.exe run' in a console) owns the cycle right now.
             if (_useGlobalMutex && IsGlobalExecutionMutexHeldByAnotherProcess())
             {
-                _log.Write("Service", "Ciclo de manutenção em andamento em processo ativo (mutex global ocupado).", WarLogSeverity.Verbose);
+                _log.Write("Service", "A maintenance cycle is running in another process.", WarLogSeverity.Verbose);
                 return null;
             }
 
-            // 1) Recuperação de execução interrompida (reinicialização, desligamento ou queda de energia no meio do ciclo)
+            // 1) Resume a cycle interrupted by restart, shutdown or power loss
             string runState = _state.GetString("RunState", "Idle");
             if (string.Equals(runState, "Running", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(runState, "Interrupted", StringComparison.OrdinalIgnoreCase))
             {
                 DateTime? activeStarted = _state.GetUtcDate("ActiveStartedUtc");
                 string activeBootId = _state.GetString("ActiveBootId", "");
-                bool wasInterruptedByShutdown = string.Equals(runState, "Interrupted", StringComparison.OrdinalIgnoreCase);
+                bool interruptedByShutdown = string.Equals(runState, "Interrupted", StringComparison.OrdinalIgnoreCase);
                 bool bootChanged = (!string.IsNullOrEmpty(activeBootId) && !string.Equals(activeBootId, _inspector.CurrentBootId, StringComparison.Ordinal))
-                                   || (activeStarted.HasValue && _inspector.BootTimeUtc > activeStarted.Value);
+                                   || (activeStarted.HasValue && _inspector.BootTimeUtc > activeStarted.Value.AddMinutes(1));
 
-                bool restarted = wasInterruptedByShutdown || bootChanged;
+                bool restarted = interruptedByShutdown || bootChanged;
                 int attempts = _state.GetInt("ResumeAttempts", 0);
 
-                if (restarted && policy.Resilience.Enabled && policy.Resilience.ResumeOnInterruption && attempts < policy.Resilience.MaxResumeAttempts)
+                if (restarted && attempts < EngineDefaults.MaxResumeAttempts)
                 {
-                    if (!IsBootGraceElapsed(policy.Resilience.BootDelayMinutes, out TimeSpan remaining))
+                    if (!IsBootGraceElapsed(out TimeSpan remaining))
                     {
-                        _log.Write("Resilience", $"Retomada pós-reinício aguardando janela de estabilização pós-boot ({FormatUtils.FormatDuration(remaining)} restantes).", WarLogSeverity.Verbose);
+                        _log.Write("Resilience", $"Resume waits for the post-boot delay ({FormatUtils.FormatDuration(remaining)} left).", WarLogSeverity.Verbose);
                         return null;
                     }
 
-                    int nextAttempt = attempts + 1;
                     AgentOperationMode savedMode = (AgentOperationMode)Math.Max(1, Math.Min(4, _state.GetInt("ActiveMode", (int)policy.Agent.OperationMode)));
                     return new PendingCyclePlan
                     {
@@ -186,22 +165,19 @@ namespace WinAutoRepair.Core
                         EffectiveMode = savedMode,
                         ScheduledOccurrenceUtc = _state.GetUtcDate("ActiveOccurrenceUtc"),
                         IsResume = true,
-                        ResumeAttemptNumber = nextAttempt
+                        ResumeAttemptNumber = attempts + 1
                     };
                 }
 
-                // Encerrado sem reboot (falha/timeout abrupto) ou limite de tentativas atingido
                 string why = restarted
-                    ? (policy.Resilience.Enabled && policy.Resilience.ResumeOnInterruption
-                        ? $"interrompida por reinicialização — limite máximo de {policy.Resilience.MaxResumeAttempts} tentativas atingido"
-                        : "interrompida por reinicialização — retomada desabilitada na política")
-                    : "encerrada inesperadamente sem reinicialização do sistema";
+                    ? $"was interrupted by restarts {EngineDefaults.MaxResumeAttempts} times"
+                    : "ended unexpectedly without a system restart";
 
-                _log.Write("Resilience", $"Execução anterior {why}. Marcando ciclo como falha para evitar loop.", WarLogSeverity.Error);
-                _log.WriteEvent(1002, $"WinAutoRepair: execução anterior {why}.", EventLogEntryType.Error);
+                _log.Write("Resilience", $"The previous cycle {why}. Marking it as failed to avoid a loop.", WarLogSeverity.Error);
+                _log.WriteEvent(1002, $"WinAutoRepair: the previous maintenance cycle {why}.", EventLogEntryType.Error);
 
                 _state.SetString("LastRunResult", restarted ? "Interrupted" : "Failed");
-                _state.SetString("LastRunSummary", $"Manutenção {why}.");
+                _state.SetString("LastRunSummary", $"Maintenance {why}.");
                 _state.SetUtcDate("LastRunEndUtc", utcNow);
                 _state.AdvanceCoveredOccurrence(_state.GetUtcDate("ActiveOccurrenceUtc"));
                 _state.ClearActiveCheckpoint();
@@ -210,11 +186,11 @@ namespace WinAutoRepair.Core
                 return null;
             }
 
-            // 2) Reparo adiado por reinicialização pendente -> executa assim que o sistema tiver reiniciado
+            // 2) Repair deferred by a pending restart: run it as soon as the device has restarted
             DateTime? deferredSince = _state.GetUtcDate("DeferredRepairSinceUtc");
             if (deferredSince.HasValue && _inspector.BootTimeUtc > deferredSince.Value)
             {
-                if (!IsBootGraceElapsed(policy.Resilience.BootDelayMinutes, out _))
+                if (!IsBootGraceElapsed(out _))
                     return null;
 
                 return new PendingCyclePlan
@@ -225,7 +201,7 @@ namespace WinAutoRepair.Core
                 };
             }
 
-            // 3) Token de execução imediata sob demanda (WAR_OnDemand)
+            // 3) On-demand run token (works even when scheduled maintenance is not enabled)
             if (policy.OnDemand.Enabled && !string.IsNullOrWhiteSpace(policy.OnDemand.RunToken))
             {
                 string lastToken = _state.GetString("LastProcessedToken", "");
@@ -241,7 +217,7 @@ namespace WinAutoRepair.Core
                 }
             }
 
-            // 4) Gatilho local via CLI / Remediation (WinAutoRepair.exe trigger)
+            // 4) Local trigger (WinAutoRepair.exe trigger, Intune remediation)
             if (_state.GetInt("PendingServiceTrigger", 0) == 1)
             {
                 return new PendingCyclePlan
@@ -251,7 +227,7 @@ namespace WinAutoRepair.Core
                 };
             }
 
-            // 5) Calendário regular e recuperação de máquina desligada (CatchUp)
+            // 5) Schedule and catch-up of occurrences missed while the device was off
             if (!policy.Agent.Enabled)
                 return null;
 
@@ -269,38 +245,26 @@ namespace WinAutoRepair.Core
             if (localNow < dueLocal)
                 return null;
 
-            bool isOnTime = (localNow - dueLocal).TotalMinutes <= 20.0;
+            bool isOnTime = (localNow - dueLocal).TotalMinutes <= EngineDefaults.OnTimeToleranceMinutes;
             if (!isOnTime)
             {
-                if (!policy.Resilience.Enabled || !policy.Resilience.CatchUpIfOff)
+                if (!policy.Schedule.CatchUpIfMissed)
                 {
-                    _log.Write("Schedule", $"Janela agendada de {lastOccLocal.Value:yyyy-MM-dd HH:mm} perdida e recuperação desativada na política. Avançando para o próximo ciclo.", WarLogSeverity.Warning);
+                    _log.Write("Schedule", $"Occurrence {lastOccLocal.Value:yyyy-MM-dd HH:mm} was missed and catch-up is off. Waiting for the next one.", WarLogSeverity.Warning);
                     _state.AdvanceCoveredOccurrence(lastOccUtc);
                     return null;
                 }
 
-                if (policy.Resilience.CatchUpMaxAgeDays > 0 &&
-                    (localNow - lastOccLocal.Value).TotalDays > policy.Resilience.CatchUpMaxAgeDays)
+                if ((localNow - lastOccLocal.Value).TotalDays > EngineDefaults.CatchUpMaxAgeDays)
                 {
-                    _log.Write("Schedule", $"Janela agendada de {lastOccLocal.Value:yyyy-MM-dd HH:mm} excede a idade máxima de {policy.Resilience.CatchUpMaxAgeDays} dias. Ignorando.", WarLogSeverity.Warning);
+                    _log.Write("Schedule", $"Occurrence {lastOccLocal.Value:yyyy-MM-dd HH:mm} is older than {EngineDefaults.CatchUpMaxAgeDays} days. Skipped.", WarLogSeverity.Warning);
                     _state.AdvanceCoveredOccurrence(lastOccUtc);
                     return null;
                 }
 
-                if (!IsBootGraceElapsed(policy.Resilience.BootDelayMinutes, out TimeSpan waitLeft))
+                if (!IsBootGraceElapsed(out TimeSpan waitLeft))
                 {
-                    _log.Write("Schedule", $"Recuperação da janela perdida ({lastOccLocal.Value:yyyy-MM-dd HH:mm}) aguardando estabilização pós-boot ({FormatUtils.FormatDuration(waitLeft)} restantes).", WarLogSeverity.Verbose);
-                    return null;
-                }
-            }
-
-            if (policy.MaintenanceWindow.Enabled)
-            {
-                bool enforceWindow = !isOnTime || !policy.MaintenanceWindow.ApplyToCatchUpOnly;
-                if (enforceWindow && !ScheduleCalculator.IsWithinMaintenanceWindow(policy.MaintenanceWindow, localNow))
-                {
-                    string winMsg = $"fora da janela de manutenção permitida ({policy.MaintenanceWindow.StartHour:00}:00–{policy.MaintenanceWindow.EndHour:00}:00)";
-                    RecordDeferral(winMsg, logWarning: false);
+                    _log.Write("Schedule", $"Catch-up of {lastOccLocal.Value:yyyy-MM-dd HH:mm} waits for the post-boot delay ({FormatUtils.FormatDuration(waitLeft)} left).", WarLogSeverity.Verbose);
                     return null;
                 }
             }
@@ -327,13 +291,13 @@ namespace WinAutoRepair.Core
                 }
                 catch
                 {
-                    acquired = true; // Fallback caso ambiente restrito não suporte Global\
+                    acquired = true; // restricted environment without Global\ namespace
                 }
 
                 if (!acquired)
                 {
                     globalMutex?.Dispose();
-                    _log.Write("Engine", "Já existe um ciclo de manutenção em execução neste dispositivo.", WarLogSeverity.Warning);
+                    _log.Write("Engine", "A maintenance cycle is already running on this device.", WarLogSeverity.Warning);
                     return 0;
                 }
             }
@@ -354,14 +318,13 @@ namespace WinAutoRepair.Core
 
         private int ExecuteCycleCore(EffectivePolicy policy, PendingCyclePlan plan, CancellationToken serviceShutdownCt)
         {
-            // Pré-verificação de energia (AC / Bateria / Economia de bateria)
             if (!plan.BypassSafeguards)
             {
                 PowerSnapshot power = _inspector.GetPowerStatus();
                 string powerBlock = PowerGate.Evaluate(policy.Safeguards, power);
                 if (powerBlock != null)
                 {
-                    RecordDeferral(powerBlock, logWarning: true, detail: $"bateria em {power.BatteryPercent}%");
+                    RecordDeferral(powerBlock, logWarning: true, detail: $"battery at {power.BatteryPercent}%");
                     return 0;
                 }
             }
@@ -398,215 +361,79 @@ namespace WinAutoRepair.Core
             }
             _state.DeleteValue("LastDeferredReason");
 
-            HashSet<string> completedCheckpoints = (plan.IsResume && policy.Resilience.UseStepCheckpoints)
+            HashSet<string> completed = plan.IsResume
                 ? _state.GetCompletedSteps()
                 : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            string resumeTag = plan.IsResume ? $" | tentativa de retomada {plan.ResumeAttemptNumber}/{policy.Resilience.MaxResumeAttempts}" : "";
-            _log.Write("Engine", $"==== Início da manutenção WinAutoRepair {WarConstants.Version} | motivo: {plan.Reason} | modo: {plan.EffectiveMode}{resumeTag} ====");
+            string resumeTag = plan.IsResume ? $" | resume attempt {plan.ResumeAttemptNumber}/{EngineDefaults.MaxResumeAttempts}" : "";
+            _log.Write("Engine", $"==== WinAutoRepair {WarConstants.Version} maintenance started | reason: {plan.Reason} | mode: {plan.EffectiveMode}{resumeTag} ====");
             if (plan.ScheduledOccurrenceUtc.HasValue)
-                _log.Write("Engine", $"Janela agendada de referência: {plan.ScheduledOccurrenceUtc.Value.ToLocalTime():yyyy-MM-dd HH:mm}");
-            _log.WriteEvent(1010, $"WinAutoRepair {WarConstants.Version}: ciclo de manutenção iniciado (motivo: {plan.Reason}, modo: {plan.EffectiveMode}).");
+                _log.Write("Engine", $"Scheduled occurrence: {plan.ScheduledOccurrenceUtc.Value.ToLocalTime():yyyy-MM-dd HH:mm}");
+            _log.WriteEvent(1010, $"WinAutoRepair {WarConstants.Version}: maintenance started (reason: {plan.Reason}, mode: {plan.EffectiveMode}).");
 
             var steps = new List<StepExecutionResult>();
             IReadOnlyList<string> pendingRebootBefore = _inspector.GetPendingRebootReasons();
 
-            using (var timeoutCts = new CancellationTokenSource(TimeSpan.FromMinutes(Math.Max(30, policy.Safeguards.MaxCycleMinutes))))
+            using (var timeoutCts = new CancellationTokenSource(TimeSpan.FromMinutes(EngineDefaults.MaxCycleMinutes)))
             using (var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(serviceShutdownCt, timeoutCts.Token))
             {
                 CancellationToken ct = linkedCts.Token;
+                bool audit = plan.EffectiveMode == AgentOperationMode.AuditOnly;
+                bool doCleanup = plan.EffectiveMode == AgentOperationMode.Full || plan.EffectiveMode == AgentOperationMode.CleanupOnly || audit;
+                bool doRepair = plan.EffectiveMode != AgentOperationMode.CleanupOnly;
+                bool anyCleanup = policy.Cleanup.EnabledGroups().Count > 0;
 
-                bool auditMode = plan.EffectiveMode == AgentOperationMode.AuditOnly;
-                bool wantRepair = plan.EffectiveMode != AgentOperationMode.CleanupOnly && (policy.Dism.Enabled || policy.Sfc.Enabled);
-                bool wantCleanup = !auditMode && plan.EffectiveMode != AgentOperationMode.RepairOnly && (policy.Cleanmgr.Enabled || policy.ProfileCleanup.Enabled);
-
-                void RunCleanupGroup()
+                // ---- 1. Disk cleanup (first, so DISM has room to work)
+                if (doCleanup && anyCleanup && !ct.IsCancellationRequested)
                 {
-                    if (!wantCleanup || ct.IsCancellationRequested) return;
-
-                    if (policy.Cleanmgr.Enabled)
+                    if (audit)
                     {
-                        ExecuteCheckpointedStep("Cleanmgr", completedCheckpoints, steps, () => _tools.RunCleanmgr(policy, ct));
+                        StepExecutionResult estimate = _tools.RunFileCleanup(policy, dryRun: true, ct);
+                        if (estimate != null)
+                        {
+                            estimate.StepId = "FileCleanup_Estimate"; // its size is what cleanup WOULD free
+                            steps.Add(estimate);
+                        }
                     }
-                    if (policy.ProfileCleanup.Enabled && !ct.IsCancellationRequested)
+                    else
                     {
-                        ExecuteCheckpointedStep("ProfileCleanup", completedCheckpoints, steps, () => _tools.RunProfileCleanup(policy, ct));
+                        Checkpointed("FileCleanup", completed, steps, () => _tools.RunFileCleanup(policy, dryRun: false, ct));
+                        if (!ct.IsCancellationRequested)
+                            Checkpointed("Cleanmgr", completed, steps, () => _tools.RunCleanmgr(policy, ct));
                     }
                 }
 
-                void RunRepairGroup()
+                // ---- 2. Repair (DISM, then SFC)
+                if (doRepair && !ct.IsCancellationRequested)
+                    RunRepair(policy, plan, audit, pendingRebootBefore, startUtc, completed, steps, ct);
+
+                // ---- 3. Component store cleanup (after the repair, never with a restart pending)
+                bool sxsWanted = policy.Cleanup.WindowsUpdateFiles || policy.Cleanup.ResetBase;
+                if (!audit && doCleanup && sxsWanted && !ct.IsCancellationRequested)
                 {
-                    if (!wantRepair || ct.IsCancellationRequested) return;
-
-                    // Verifica reinicialização pendente (exceto se já for o ciclo pós-reboot DeferredReboot ou BypassSafeguards)
-                    if (!auditMode &&
-                        !plan.BypassSafeguards &&
-                        plan.Reason != "DeferredReboot" &&
-                        policy.Safeguards.DeferRepairIfRebootPending &&
-                        pendingRebootBefore.Count > 0)
+                    DateTime? lastSxS = _state.GetUtcDate("LastWinSxSCleanupUtc");
+                    bool due = !lastSxS.HasValue || (_inspector.UtcNow - lastSxS.Value).TotalDays >= EngineDefaults.ComponentCleanupMinIntervalDays;
+                    if (!due)
                     {
-                        string reasonsText = string.Join(", ", pendingRebootBefore);
-                        _log.Write("Engine", $"Reinicialização pendente detectada ({reasonsText}). DISM e SFC adiados automaticamente para logo após o próximo boot.", WarLogSeverity.Warning);
-                        _state.SetUtcDate("DeferredRepairSinceUtc", _inspector.UtcNow);
-                        _state.SetUtcDate("DeferredOccurrenceUtc", plan.ScheduledOccurrenceUtc ?? startUtc);
-                        steps.Add(new StepExecutionResult
-                        {
-                            StepId = "RepairDeferred",
-                            DisplayName = "Reparo DISM/SFC",
-                            Status = "Deferred",
-                            Detail = $"Adiado por reinicialização pendente ({reasonsText})."
-                        });
-                        return;
+                        _log.Write("DISM", $"Component store cleanup ran less than {EngineDefaults.ComponentCleanupMinIntervalDays} days ago; skipped.", WarLogSeverity.Verbose);
                     }
-
-                    // Verifica espaço livre mínimo na unidade do sistema (após eventual limpeza prévia!)
-                    if (!auditMode && !plan.BypassSafeguards && policy.Safeguards.MinFreeSpaceGB > 0)
+                    else if (_inspector.GetPendingRebootReasons().Count > 0)
                     {
-                        long freeBytes = _inspector.GetSystemDriveFreeBytes();
-                        long minBytes = policy.Safeguards.MinFreeSpaceGB * 1024L * 1024L * 1024L;
-                        if (freeBytes > 0 && freeBytes < minBytes)
-                        {
-                            string msg = $"Espaço livre insuficiente na unidade do sistema ({FormatUtils.FormatBytes(freeBytes)}; mínimo exigido: {policy.Safeguards.MinFreeSpaceGB} GB).";
-                            _log.Write("Engine", msg, WarLogSeverity.Error);
-                            steps.Add(new StepExecutionResult
-                            {
-                                StepId = "DiskSpaceCheck",
-                                DisplayName = "Pré-verificação de espaço",
-                                Status = "Failed",
-                                Detail = msg
-                            });
-                            return;
-                        }
+                        _log.Write("DISM", "Component store cleanup skipped: a restart is pending.", WarLogSeverity.Verbose);
                     }
-
-                    if (auditMode)
+                    else
                     {
-                        if (policy.Dism.Enabled)
-                            ExecuteCheckpointedStep("DISM_ScanHealth", completedCheckpoints, steps, () => _tools.RunDism(policy, "ScanHealth", _log.LogDirectory, ct));
-                        if (policy.Sfc.Enabled && !ct.IsCancellationRequested)
-                            ExecuteCheckpointedStep("SFC_VerifyOnly", completedCheckpoints, steps, () => _tools.RunSfc(policy, auditOverride: true, _log.LogDirectory, ct));
-                        return;
-                    }
-
-                    bool dismRestoreRan = false;
-                    void RunConfiguredDism()
-                    {
-                        if (!policy.Dism.Enabled || ct.IsCancellationRequested) return;
-
-                        bool needsOnlineDownload = (policy.Dism.Mode == DismOperationMode.RestoreHealth || policy.Dism.Mode == DismOperationMode.Smart)
-                                                   && !policy.Dism.LimitAccess
-                                                   && string.IsNullOrWhiteSpace(policy.Dism.RepairSource);
-
-                        if (!plan.BypassSafeguards && needsOnlineDownload && policy.Safeguards.SkipDismOnMeteredNetwork && _inspector.IsMeteredNetwork())
-                        {
-                            _log.Write("DISM", "Rede tarifada (4G/5G) detectada: executando ScanHealth sem download online de RestoreHealth.", WarLogSeverity.Warning);
-                            ExecuteCheckpointedStep("DISM_ScanHealth", completedCheckpoints, steps, () => _tools.RunDism(policy, "ScanHealth", _log.LogDirectory, ct));
-                            return;
-                        }
-
-                        if (policy.Dism.Mode == DismOperationMode.Smart)
-                        {
-                            StepExecutionResult scan = ExecuteCheckpointedStep("DISM_ScanHealth", completedCheckpoints, steps, () => _tools.RunDism(policy, "ScanHealth", _log.LogDirectory, ct));
-                            if (!ct.IsCancellationRequested && scan != null && (scan.HealthCode == "Repairable" || scan.HealthCode == "Unknown") && scan.Status != "Failed")
-                            {
-                                ExecuteCheckpointedStep("DISM_RestoreHealth", completedCheckpoints, steps, () => _tools.RunDism(policy, "RestoreHealth", _log.LogDirectory, ct));
-                                dismRestoreRan = true;
-                            }
-                        }
-                        else
-                        {
-                            string op = policy.Dism.Mode switch
-                            {
-                                DismOperationMode.CheckHealth => "CheckHealth",
-                                DismOperationMode.ScanHealth => "ScanHealth",
-                                _ => "RestoreHealth"
-                            };
-                            ExecuteCheckpointedStep("DISM_" + op, completedCheckpoints, steps, () => _tools.RunDism(policy, op, _log.LogDirectory, ct));
-                            if (op == "RestoreHealth") dismRestoreRan = true;
-                        }
-                    }
-
-                    void RunConfiguredSfcWithEscalation()
-                    {
-                        if (!policy.Sfc.Enabled || ct.IsCancellationRequested) return;
-                        StepExecutionResult sfc1 = ExecuteCheckpointedStep("SFC_Pass1", completedCheckpoints, steps, () => _tools.RunSfc(policy, auditOverride: false, _log.LogDirectory, ct));
-                        if (!ct.IsCancellationRequested &&
-                            sfc1 != null &&
-                            policy.Sfc.RetryAfterDism &&
-                            policy.Dism.Enabled &&
-                            !dismRestoreRan &&
-                            (sfc1.HealthCode == "Unrepaired" || sfc1.HealthCode == "CorruptionFound" || sfc1.HealthCode == "Failed"))
-                        {
-                            _log.Write("Engine", $"SFC reportou '{sfc1.HealthCode}'. Escalonando automaticamente para DISM /RestoreHealth seguido de nova verificação SFC.", WarLogSeverity.Warning);
-                            sfc1.Status = "Warning";
-                            ExecuteCheckpointedStep("DISM_RestoreHealth_Escalated", completedCheckpoints, steps, () => _tools.RunDism(policy, "RestoreHealth", _log.LogDirectory, ct));
-                            dismRestoreRan = true;
-                            if (!ct.IsCancellationRequested)
-                                ExecuteCheckpointedStep("SFC_Pass2", completedCheckpoints, steps, () => _tools.RunSfc(policy, auditOverride: false, _log.LogDirectory, ct));
-                        }
-                    }
-
-                    switch (policy.Repair.ExecutionOrder)
-                    {
-                        case RepairExecutionOrder.AdaptiveSmart:
-                            if (policy.Sfc.Enabled)
-                                RunConfiguredSfcWithEscalation();
-                            else
-                                RunConfiguredDism();
-                            break;
-
-                        case RepairExecutionOrder.SfcDismCleanup:
-                            if (policy.Sfc.Enabled)
-                                ExecuteCheckpointedStep("SFC_Pass1", completedCheckpoints, steps, () => _tools.RunSfc(policy, auditOverride: false, _log.LogDirectory, ct));
-                            RunConfiguredDism();
-                            break;
-
-                        default:
-                            RunConfiguredDism();
-                            RunConfiguredSfcWithEscalation();
-                            break;
-                    }
-
-                    // Limpeza periódica de componentes WinSxS (StartComponentCleanup)
-                    if (!ct.IsCancellationRequested && !auditMode && policy.WinSxS.Enabled)
-                    {
-                        bool dueWinSxS = true;
-                        if (policy.WinSxS.MinIntervalDays > 0)
-                        {
-                            DateTime? lastSxS = _state.GetUtcDate("LastWinSxSCleanupUtc");
-                            if (lastSxS.HasValue && (_inspector.UtcNow - lastSxS.Value).TotalDays < policy.WinSxS.MinIntervalDays)
-                            {
-                                dueWinSxS = false;
-                                _log.Write("DISM", $"Limpeza WinSxS dentro do intervalo mínimo de {policy.WinSxS.MinIntervalDays} dias — pulando neste ciclo.", WarLogSeverity.Verbose);
-                            }
-                        }
-                        if (dueWinSxS)
-                        {
-                            StepExecutionResult sxs = ExecuteCheckpointedStep("DISM_WinSxSCleanup", completedCheckpoints, steps, () => _tools.RunDism(policy, "StartComponentCleanup", _log.LogDirectory, ct));
-                            if (sxs != null && sxs.Status != "Failed" && sxs.Status != "Interrupted")
-                                _state.SetUtcDate("LastWinSxSCleanupUtc", _inspector.UtcNow);
-                        }
+                        StepExecutionResult sxs = Checkpointed("ComponentCleanup", completed, steps, () => _tools.RunDism(policy, "StartComponentCleanup", ct));
+                        if (sxs != null && sxs.Status != "Failed" && sxs.Status != "Interrupted")
+                            _state.SetUtcDate("LastWinSxSCleanupUtc", _inspector.UtcNow);
                     }
                 }
 
-                if (policy.Repair.ExecutionOrder == RepairExecutionOrder.CleanupDismSfc ||
-                    policy.Repair.ExecutionOrder == RepairExecutionOrder.AdaptiveSmart)
-                {
-                    RunCleanupGroup();
-                    RunRepairGroup();
-                }
-                else
-                {
-                    RunRepairGroup();
-                    RunCleanupGroup();
-                }
-
-                // Verifica se o encerramento ocorreu por desligamento/parada do serviço
                 if (serviceShutdownCt.IsCancellationRequested)
                 {
-                    string currentStep = _state.GetString("CurrentStep", "ciclo ativo");
+                    string currentStep = _state.GetString("CurrentStep", "cycle");
                     _state.SetString("RunState", "Interrupted");
-                    string msg = $"Desligamento/reinicialização do sistema detectado durante '{currentStep}'. Checkpoint salvo ({_state.GetCompletedSteps().Count} etapa(s) concluída(s)) para retomada automática no próximo boot.";
+                    string msg = $"Shutdown or restart during '{currentStep}'. Checkpoint saved ({_state.GetCompletedSteps().Count} step(s) done); the cycle resumes after the next boot.";
                     _log.Write("Resilience", msg, WarLogSeverity.Warning);
                     _log.WriteEvent(1011, "WinAutoRepair: " + msg, EventLogEntryType.Warning);
                     return 0;
@@ -617,9 +444,9 @@ namespace WinAutoRepair.Core
                     steps.Add(new StepExecutionResult
                     {
                         StepId = "CycleTimeout",
-                        DisplayName = "Tempo limite global",
+                        DisplayName = "Cycle time limit",
                         Status = "Failed",
-                        Detail = $"Tempo máximo global do ciclo ({policy.Safeguards.MaxCycleMinutes} min) atingido."
+                        Detail = $"The cycle reached its {EngineDefaults.MaxCycleMinutes}-minute limit."
                     });
                 }
             }
@@ -629,9 +456,7 @@ namespace WinAutoRepair.Core
             DateTime endUtc = _inspector.UtcNow;
 
             if (steps.Count == 0)
-            {
-                _log.Write("Engine", "Nenhuma ferramenta habilitada para o modo selecionado.", WarLogSeverity.Warning);
-            }
+                _log.Write("Engine", "Nothing to do for this mode and policy.", WarLogSeverity.Warning);
 
             string overall = steps.Any(s => s.Status == "Failed")
                 ? "Failed"
@@ -639,7 +464,7 @@ namespace WinAutoRepair.Core
                     ? "Warning"
                     : "Success";
 
-            long totalFreed = steps.Sum(s => s.FreedBytes);
+            long totalFreed = steps.Where(s => s.StepId != "FileCleanup_Estimate").Sum(s => s.FreedBytes);
             string summary = BuildSummaryLine(steps);
 
             IReadOnlyList<string> pendingRebootAfter = _inspector.GetPendingRebootReasons();
@@ -661,49 +486,123 @@ namespace WinAutoRepair.Core
             _state.SetInt("ResumeAttempts", 0);
 
             WarLogSeverity endSev = overall == "Failed" ? WarLogSeverity.Error : overall == "Warning" ? WarLogSeverity.Warning : WarLogSeverity.Info;
-            _log.Write("Engine", "Resumo: " + summary, endSev);
+            _log.Write("Engine", "Summary: " + summary, endSev);
             if (totalFreed > 0)
-                _log.Write("Engine", $"Espaço total liberado: {FormatUtils.FormatBytes(totalFreed)}");
-            _log.Write("Engine", $"==== Manutenção concluída: {overall} | duração {FormatUtils.FormatDuration(totalDuration)}{(rebootRequired ? " | reinicialização necessária" : "")} ====", endSev);
+                _log.Write("Engine", $"Total space freed: {FormatUtils.FormatBytes(totalFreed)}");
+            _log.Write("Engine", $"==== Maintenance finished: {overall} | duration {FormatUtils.FormatDuration(totalDuration)}{(rebootRequired ? " | restart required" : "")} ====", endSev);
 
             int evId = overall == "Failed" ? 1002 : overall == "Warning" ? 1001 : 1000;
             EventLogEntryType evType = overall == "Failed" ? EventLogEntryType.Error : overall == "Warning" ? EventLogEntryType.Warning : EventLogEntryType.Information;
             string stepDetails = string.Join(Environment.NewLine, steps.Select(s => $"- {s.DisplayName}: {s.Status}. {s.Detail}"));
             _log.WriteEvent(
                 evId,
-                $"WinAutoRepair {WarConstants.Version}: manutenção concluída — {overall} (motivo: {plan.Reason}, duração: {FormatUtils.FormatDuration(totalDuration)}).{Environment.NewLine}{stepDetails}{Environment.NewLine}Espaço liberado: {FormatUtils.FormatBytes(totalFreed)}{Environment.NewLine}Log: {_log.MainLogPath}",
+                $"WinAutoRepair {WarConstants.Version}: maintenance finished - {overall} (reason: {plan.Reason}, duration: {FormatUtils.FormatDuration(totalDuration)}).{Environment.NewLine}{stepDetails}{Environment.NewLine}Space freed: {FormatUtils.FormatBytes(totalFreed)}{Environment.NewLine}Log: {_log.MainLogPath}",
                 evType);
+            if (rebootRequired)
+                _log.WriteEvent(1004, "WinAutoRepair: a restart is required to finish the repair. The agent never restarts the device; use your Intune restart policy or ask the user.", EventLogEntryType.Warning);
 
-            if (policy.Logging.ExportJsonSummary)
-            {
-                ExportSummaryJson(policy, plan, steps, startUtc, endUtc, totalDuration, overall, summary, totalFreed, rebootRequired);
-            }
+            ExportSummaryJson(policy, plan, steps, startUtc, endUtc, totalDuration, overall, summary, totalFreed, rebootRequired);
 
-            // Sinaliza conclusão atômica no registro após todos os arquivos e eventos terem sido gravados
+            // Completion flag written last, after files and events
             _state.SetUtcDate("LastRunEndUtc", endUtc);
             _state.SetString("RunState", "Idle");
-
-            if (rebootRequired)
-                _tools.HandleRebootPolicy(policy, _inspector);
 
             return overall == "Failed" ? 1 : 0;
         }
 
-        private StepExecutionResult ExecuteCheckpointedStep(
-            string stepId,
-            HashSet<string> completedCheckpoints,
-            List<StepExecutionResult> results,
-            Func<StepExecutionResult> action)
+        private void RunRepair(
+            EffectivePolicy policy,
+            PendingCyclePlan plan,
+            bool audit,
+            IReadOnlyList<string> pendingRebootBefore,
+            DateTime startUtc,
+            HashSet<string> completed,
+            List<StepExecutionResult> steps,
+            CancellationToken ct)
         {
-            if (completedCheckpoints.Contains(stepId))
+            if (audit)
             {
-                _log.Write("Checkpoint", $"Etapa '{stepId}' já concluída antes da interrupção — reutilizando checkpoint.");
+                Checkpointed("DISM_ScanHealth", completed, steps, () => _tools.RunDism(policy, "ScanHealth", ct));
+                if (!ct.IsCancellationRequested)
+                    Checkpointed("SFC_VerifyOnly", completed, steps, () => _tools.RunSfc(verifyOnly: true, ct));
+                return;
+            }
+
+            // SFC and DISM cannot finish a repair while servicing waits for a restart: run right after the next boot.
+            if (!plan.BypassSafeguards && plan.Reason != "DeferredReboot" && pendingRebootBefore.Count > 0)
+            {
+                string reasons = string.Join(", ", pendingRebootBefore);
+                _log.Write("Engine", $"A restart is pending ({reasons}). DISM and SFC will run automatically after the next boot.", WarLogSeverity.Warning);
+                _state.SetUtcDate("DeferredRepairSinceUtc", _inspector.UtcNow);
+                _state.SetUtcDate("DeferredOccurrenceUtc", plan.ScheduledOccurrenceUtc ?? startUtc);
+                steps.Add(new StepExecutionResult
+                {
+                    StepId = "RepairDeferred",
+                    DisplayName = "System repair (DISM/SFC)",
+                    Status = "Deferred",
+                    Detail = $"Deferred until after the pending restart ({reasons})."
+                });
+                return;
+            }
+
+            long freeBytes = _inspector.GetSystemDriveFreeBytes();
+            long minBytes = EngineDefaults.MinFreeSpaceForRepairMB * 1024L * 1024L;
+            if (!plan.BypassSafeguards && freeBytes > 0 && freeBytes < minBytes)
+            {
+                string msg = $"Not enough free space on the system drive for a repair ({FormatUtils.FormatBytes(freeBytes)} free; {EngineDefaults.MinFreeSpaceForRepairMB} MB needed).";
+                _log.Write("Engine", msg, WarLogSeverity.Error);
+                steps.Add(new StepExecutionResult { StepId = "DiskSpaceCheck", DisplayName = "Free space check", Status = "Failed", Detail = msg });
+                return;
+            }
+
+            // DISM first: SFC repairs from the component store, so the store must be healthy.
+            bool hasLocalSource = !string.IsNullOrWhiteSpace(policy.Repair.RepairSource);
+            bool metered = !plan.BypassSafeguards && !hasLocalSource && policy.Safeguards.SkipDismOnMeteredNetwork && _inspector.IsMeteredNetwork();
+
+            if (metered)
+            {
+                _log.Write("DISM", "Metered network: running DISM /ScanHealth only (no repair download).", WarLogSeverity.Warning);
+                StepExecutionResult scan = Checkpointed("DISM_ScanHealth", completed, steps, () => _tools.RunDism(policy, "ScanHealth", ct));
+                if (scan != null && scan.HealthCode == "Repairable")
+                {
+                    scan.Status = "Warning";
+                    scan.Detail += " The repair download waits for a non-metered network.";
+                }
+            }
+            else
+            {
+                Checkpointed("DISM_RestoreHealth", completed, steps, () => _tools.RunDism(policy, "RestoreHealth", ct));
+            }
+
+            if (ct.IsCancellationRequested) return;
+            StepExecutionResult sfc1 = Checkpointed("SFC_Pass1", completed, steps, () => _tools.RunSfc(verifyOnly: false, ct));
+
+            // Microsoft guidance: when SFC repaired files or could not repair everything, a second pass (with the store now
+            // repaired) completes the work.
+            if (!ct.IsCancellationRequested && sfc1 != null && (sfc1.HealthCode == "Unrepaired" || sfc1.HealthCode == "Repaired"))
+            {
+                _log.Write("SFC", $"First pass result: {sfc1.HealthCode}. Running a verification pass.");
+                StepExecutionResult sfc2 = Checkpointed("SFC_Pass2", completed, steps, () => _tools.RunSfc(verifyOnly: false, ct, appendLog: true));
+                if (sfc1.HealthCode == "Unrepaired" && sfc2 != null && (sfc2.HealthCode == "NoViolations" || sfc2.HealthCode == "Repaired"))
+                {
+                    sfc1.Status = "Warning";
+                    sfc1.Detail += " Fixed by the second pass.";
+                }
+                if (sfc2 != null) sfc2.DisplayName = "SFC /scannow (pass 2)";
+            }
+        }
+
+        private StepExecutionResult Checkpointed(string stepId, HashSet<string> completed, List<StepExecutionResult> results, Func<StepExecutionResult> action)
+        {
+            if (completed.Contains(stepId))
+            {
+                _log.Write("Checkpoint", $"Step '{stepId}' finished before the interruption; not repeated.");
                 var cached = new StepExecutionResult
                 {
                     StepId = stepId,
                     DisplayName = stepId + " (checkpoint)",
                     Status = "Success",
-                    Detail = "Já concluída antes da reinicialização."
+                    Detail = "Completed before the restart."
                 };
                 results.Add(cached);
                 return cached;
@@ -713,6 +612,7 @@ namespace WinAutoRepair.Core
             StepExecutionResult step = action();
             if (step != null)
             {
+                step.StepId = stepId;
                 results.Add(step);
                 if (step.Status != "Interrupted" && step.Status != "Failed")
                     _state.AddCompletedStep(stepId);
@@ -720,10 +620,10 @@ namespace WinAutoRepair.Core
             return step;
         }
 
-        private bool IsBootGraceElapsed(int bootDelayMinutes, out TimeSpan remaining)
+        private bool IsBootGraceElapsed(out TimeSpan remaining)
         {
             DateTime anchor = _inspector.BootTimeUtc > _lastWakeUtc ? _inspector.BootTimeUtc : _lastWakeUtc;
-            DateTime readyAt = anchor.AddMinutes(Math.Max(0, bootDelayMinutes));
+            DateTime readyAt = anchor.AddMinutes(EngineDefaults.BootDelayMinutes);
             remaining = readyAt - _inspector.UtcNow;
             return remaining <= TimeSpan.Zero;
         }
@@ -731,23 +631,22 @@ namespace WinAutoRepair.Core
         private void RecordDeferral(string reason, bool logWarning, string detail = null)
         {
             string prev = _state.GetString("LastDeferredReason", "");
-            string stamped = $"{_inspector.LocalNow:yyyy-MM-dd HH:mm} - {reason}";
-            _state.SetString("LastDeferredReason", stamped);
+            _state.SetString("LastDeferredReason", $"{_inspector.LocalNow:yyyy-MM-dd HH:mm} - {reason}");
 
-            // Evita spam no log principal a cada batimento de 30s quando a razão permanece idêntica
+            // Same reason as last time: do not repeat it in the log every 30 s
             if (!prev.EndsWith(reason, StringComparison.Ordinal))
             {
                 string extra = string.IsNullOrEmpty(detail) ? "" : $" ({detail})";
-                _log.Write("Safeguards", $"Manutenção adiada: {reason}{extra}. O serviço iniciará automaticamente assim que a condição for atendida.", logWarning ? WarLogSeverity.Warning : WarLogSeverity.Info);
+                _log.Write("Safeguards", $"Maintenance deferred: {reason}{extra}. It starts automatically when the condition clears.", logWarning ? WarLogSeverity.Warning : WarLogSeverity.Info);
                 if (logWarning)
-                    _log.WriteEvent(1003, $"WinAutoRepair: manutenção adiada — {reason}.", EventLogEntryType.Warning);
+                    _log.WriteEvent(1003, $"WinAutoRepair: maintenance deferred - {reason}.", EventLogEntryType.Warning);
             }
         }
 
         private static string BuildSummaryLine(IReadOnlyList<StepExecutionResult> steps)
         {
             if (steps == null || steps.Count == 0)
-                return "Nenhuma etapa executada";
+                return "No steps ran";
 
             var parts = new List<string>(steps.Count);
             foreach (StepExecutionResult s in steps)
@@ -755,9 +654,8 @@ namespace WinAutoRepair.Core
                 string val = s.Status;
                 if (!string.IsNullOrEmpty(s.HealthCode))
                     val = s.Status == "Success" || s.Status == "Warning" ? $"{s.Status}/{s.HealthCode}" : s.HealthCode;
-                else if (s.FreedBytes > 0 || s.StepId == "Cleanmgr" || s.StepId == "ProfileCleanup")
+                else if (s.FreedBytes > 0 || (s.StepId ?? "").StartsWith("FileCleanup", StringComparison.Ordinal) || s.StepId == "Cleanmgr" || s.StepId == "ComponentCleanup")
                     val = s.Status == "Skipped" ? "Skipped" : $"{s.Status} ({FormatUtils.FormatBytes(s.FreedBytes)})";
-
                 parts.Add($"{s.DisplayName}={val}");
             }
             return string.Join(" | ", parts);
@@ -794,7 +692,7 @@ namespace WinAutoRepair.Core
 
                 var payload = new Dictionary<string, object>
                 {
-                    ["schemaVersion"] = "2.0",
+                    ["schemaVersion"] = "3.0",
                     ["generatedUtc"] = FormatUtils.ToIsoUtc(endUtc),
                     ["computerName"] = _inspector.MachineName,
                     ["osVersion"] = Environment.OSVersion.VersionString,
@@ -826,7 +724,7 @@ namespace WinAutoRepair.Core
             }
             catch (Exception ex)
             {
-                _log.Write("Engine", $"Não foi possível gravar {WarConstants.SummaryJsonFileName}: {ex.Message}", WarLogSeverity.Verbose);
+                _log.Write("Engine", $"Could not write {WarConstants.SummaryJsonFileName}: {ex.Message}", WarLogSeverity.Verbose);
             }
         }
 
@@ -837,19 +735,18 @@ namespace WinAutoRepair.Core
             DateTime? nextLocal = policy.Agent.Enabled
                 ? ScheduleCalculator.GetNextOccurrence(policy.Schedule, _inspector.LocalNow)
                 : null;
-            // Exibe o horário real (com a dispersão determinística deste dispositivo), não só o nominal
+            // Real time on this device (with its deterministic jitter), not only the nominal time
             if (nextLocal.HasValue)
                 nextLocal = nextLocal.Value.AddMinutes(ScheduleCalculator.GetDeterministicJitterMinutes(_inspector.MachineName, nextLocal.Value, policy.Schedule.RandomJitterMinutes));
 
             long freed = _state.GetLong("LastRunFreedBytes", 0);
-            string svcStatus = QueryWindowsServiceStatus();
             DateTime? endUtc = overrideLastEndUtc ?? _state.GetUtcDate("LastRunEndUtc");
 
             return new AgentStatusReport
             {
                 Version = WarConstants.Version,
                 ServiceName = WarConstants.ServiceName,
-                ServiceStatus = svcStatus,
+                ServiceStatus = QueryWindowsServiceStatus(),
                 AgentEnabled = policy.Agent.Enabled,
                 OperationMode = policy.Agent.OperationMode.ToString(),
                 Schedule = ScheduleCalculator.DescribeSchedule(policy.Schedule),
@@ -869,6 +766,7 @@ namespace WinAutoRepair.Core
                 LastPolicySync = fmtLocal(_state.GetUtcDate("LastPolicySyncUtc")),
                 LastDeferredReason = _state.GetString("LastDeferredReason", "-"),
                 PendingSystemReboot = string.Join(", ", _inspector.GetPendingRebootReasons()),
+                UninstallProtection = policy.UninstallProtection.IsActive,
                 LogDirectory = _log.LogDirectory,
                 MainLogFile = _log.MainLogPath,
                 SummaryJsonFile = Path.Combine(_log.LogDirectory, WarConstants.SummaryJsonFileName)
@@ -886,15 +784,9 @@ namespace WinAutoRepair.Core
                 if (!Mutex.TryOpenExisting(WarConstants.ExecutionMutexName, out existing))
                     return false;
 
-                bool acquired = false;
-                try
-                {
-                    acquired = existing.WaitOne(0);
-                }
-                catch (AbandonedMutexException)
-                {
-                    acquired = true;
-                }
+                bool acquired;
+                try { acquired = existing.WaitOne(0); }
+                catch (AbandonedMutexException) { acquired = true; }
 
                 if (acquired)
                 {
@@ -924,9 +816,7 @@ namespace WinAutoRepair.Core
             try
             {
                 using (var sc = new ServiceController(WarConstants.ServiceName))
-                {
                     return sc.Status.ToString();
-                }
             }
             catch
             {

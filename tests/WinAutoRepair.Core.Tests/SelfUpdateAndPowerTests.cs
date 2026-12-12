@@ -18,7 +18,8 @@ namespace WinAutoRepair.Core.Tests
         public List<int> Events { get; } = new List<int>();
         public string LogDirectory { get; set; } = Path.GetTempPath();
         public string MainLogPath => Path.Combine(LogDirectory, "WinAutoRepair.log");
-        public void Configure(LoggingPolicy policy, bool readOnly = false) { }
+        public bool Verbose => true;
+        public void Configure(bool verbose, bool readOnly = false) { }
         public void Write(string component, string message, WarLogSeverity severity = WarLogSeverity.Info) => Lines.Add($"[{component}] {message}");
         public void WriteEvent(int eventId, string message, EventLogEntryType type = EventLogEntryType.Information) => Events.Add(eventId);
     }
@@ -93,7 +94,7 @@ namespace WinAutoRepair.Core.Tests
             return dir.FullName;
         }
 
-        // ------------------------------------------------------------------ Energia (padrão sem tomada)
+        // ------------------------------------------------------------------ Power (no AC requirement by default)
 
         [Fact]
         public void Safeguards_NotConfigured_Or_Disabled_Do_Not_Require_AC_Power()
@@ -104,7 +105,7 @@ namespace WinAutoRepair.Core.Tests
             Assert.Equal(20, notConfigured.Safeguards.MinBatteryPercent);
             Assert.False(notConfigured.Safeguards.PauseOnBatterySaver);
 
-            store.Set("Safeguards", "Configured", 0); // política explicitamente Desabilitada
+            store.Set("Safeguards", "Configured", 0); // policy explicitly Disabled
             EffectivePolicy disabled = PolicyLoader.Load(store);
             Assert.False(disabled.Safeguards.RequireAcPower);
 
@@ -120,11 +121,11 @@ namespace WinAutoRepair.Core.Tests
             store.Set("Safeguards", "PauseOnBatterySaver", 1);
             EffectivePolicy strict = PolicyLoader.Load(store);
             Assert.Equal(0, strict.Safeguards.MinBatteryPercent);
-            Assert.Contains("tomada", PowerGate.Evaluate(strict.Safeguards, new PowerSnapshot { HasBattery = true, OnAcPower = false, BatteryPercent = 99 }));
+            Assert.Contains("AC power", PowerGate.Evaluate(strict.Safeguards, new PowerSnapshot { HasBattery = true, OnAcPower = false, BatteryPercent = 99 }));
             Assert.Null(PowerGate.Evaluate(strict.Safeguards, new PowerSnapshot { HasBattery = true, OnAcPower = true, BatteryPercent = 5 }));
 
             strict.Safeguards.RequireAcPower = false;
-            Assert.Contains("economia", PowerGate.Evaluate(strict.Safeguards, new PowerSnapshot { HasBattery = true, OnAcPower = false, BatteryPercent = 80, BatterySaverOn = true }));
+            Assert.Contains("Battery Saver", PowerGate.Evaluate(strict.Safeguards, new PowerSnapshot { HasBattery = true, OnAcPower = false, BatteryPercent = 80, BatterySaverOn = true }));
             Assert.Null(PowerGate.Evaluate(strict.Safeguards, new PowerSnapshot { HasBattery = false }));
         }
 
@@ -139,7 +140,6 @@ namespace WinAutoRepair.Core.Tests
 
             EffectivePolicy policy = PolicyLoader.Load(new DictionaryPolicyValueProvider());
             policy.Agent.Enabled = true;
-            policy.Logging.ExportJsonSummary = false;
             var orch = new MaintenanceOrchestrator(state, inspector, tools, log, useGlobalMutex: false);
 
             orch.ExecuteCycle(policy, new PendingCyclePlan { Reason = "ServiceTrigger", EffectiveMode = AgentOperationMode.RepairOnly }, CancellationToken.None);
@@ -153,12 +153,12 @@ namespace WinAutoRepair.Core.Tests
                 orch.ExecuteCycle(policy, new PendingCyclePlan { Reason = "Scheduled", EffectiveMode = AgentOperationMode.Full }, CancellationToken.None);
             }
             Assert.Empty(tools.Calls);
-            Assert.Contains("tomada", state.GetString("LastDeferredReason"));
-            // motivo estável: uma única linha de log apesar de 10 avaliações com percentuais diferentes
-            Assert.Single(log.Lines, l => l.Contains("Manutenção adiada"));
+            Assert.Contains("AC power", state.GetString("LastDeferredReason"));
+            // stable reason: one log line despite 10 evaluations with different percentages
+            Assert.Single(log.Lines, l => l.Contains("Maintenance deferred"));
         }
 
-        // ------------------------------------------------------------------ Agenda
+        // ------------------------------------------------------------------ Schedule
 
         [Fact]
         public void Schedule_Interval_And_Precise_Monthly_Day()
@@ -174,7 +174,7 @@ namespace WinAutoRepair.Core.Tests
             var monthly29 = new SchedulePolicy { Frequency = ScheduleFrequency.MonthlyDay, DayOfMonth = 29, Hour = 3 };
             Assert.Equal(new DateTime(2027, 1, 29, 3, 0, 0), ScheduleCalculator.GetLastOccurrence(monthly29, new DateTime(2027, 1, 31, 0, 0, 0)));
 
-            // Impressão digital idêntica à v2.0 para frequências antigas (upgrade não perde catch-up)
+            // Fingerprint identical to 2.x for the original frequencies (upgrades keep catch-up state)
             var weekly = new SchedulePolicy();
             string legacyRaw = "2|2|0|3|15|3|30";
             Assert.Equal(EffectivePolicy.ComputeSha256Hex(legacyRaw), EffectivePolicy.ComputeScheduleFingerprint(weekly));
@@ -190,20 +190,27 @@ namespace WinAutoRepair.Core.Tests
             Assert.Equal(12, off.SelfUpdate.Schedule.Hour);
 
             store.Set("SelfUpdate", "Enabled", 1);
-            store.Set("SelfUpdate", "SourceType", 2);
             store.Set("SelfUpdate", "Source", " https://contoso.example/war/manifest.json ");
-            store.Set("SelfUpdate", "ExpectedSha256", "ab cd");
-            store.Set(@"SelfUpdate\Schedule", "Configured", 1);
-            store.Set(@"SelfUpdate\Schedule", "Frequency", 6);
-            store.Set(@"SelfUpdate\Schedule", "IntervalHours", 500);
+            store.Set("SelfUpdate", "SignerThumbprint", "ab cd\u200e 12");
+            store.Set("SelfUpdate", "TargetVersion", "v3.0.1");
+            store.Set("SelfUpdate", "Frequency", 6);
+            store.Set("SelfUpdate", "IntervalHours", 500);
             EffectivePolicy on = PolicyLoader.Load(store);
             Assert.True(on.SelfUpdate.Enabled);
             Assert.Equal(SelfUpdateSourceType.HttpsUrl, on.SelfUpdate.SourceType);
             Assert.Equal("https://contoso.example/war/manifest.json", on.SelfUpdate.Source);
-            Assert.Equal("ABCD", on.SelfUpdate.ExpectedSha256);
+            Assert.Equal("ABCD12", on.SelfUpdate.SignerThumbprint);
+            Assert.True(on.SelfUpdate.RequireSignature);
+            Assert.Equal("3.0.1", on.SelfUpdate.TargetVersion);
+            Assert.Equal(SelfUpdateSourceType.GitHubReleases, SelfUpdateDefaults.DetectSourceType(""));
+            Assert.Equal(SelfUpdateSourceType.GitHubReleases, SelfUpdateDefaults.DetectSourceType("contoso/war-fork"));
+            Assert.Equal(SelfUpdateSourceType.GitHubReleases, SelfUpdateDefaults.DetectSourceType("https://github.com/contoso/war-fork"));
+            Assert.Equal(SelfUpdateSourceType.HttpsUrl, SelfUpdateDefaults.DetectSourceType("https://github.com/contoso/war/releases/download/v3/WinAutoRepair.msi"));
+            Assert.Equal(SelfUpdateSourceType.FileShare, SelfUpdateDefaults.DetectSourceType(@"\\srv\share\war"));
+            Assert.Equal(SelfUpdateSourceType.FileShare, SelfUpdateDefaults.DetectSourceType(@"D:\Packages\WAR"));
             Assert.Equal(ScheduleFrequency.Interval, on.SelfUpdate.Schedule.Frequency);
             Assert.Equal(168, on.SelfUpdate.Schedule.IntervalHours);
-            // a agenda da manutenção não é afetada
+            // the maintenance schedule is not affected
             Assert.Equal(ScheduleFrequency.Weekly, on.Schedule.Frequency);
         }
 
@@ -235,7 +242,7 @@ namespace WinAutoRepair.Core.Tests
         [Fact]
         public void Feed_Rejects_Insecure_Urls_And_Resolves_Manifests()
         {
-            var policy = new SelfUpdatePolicy { Enabled = true, SourceType = SelfUpdateSourceType.HttpsUrl, Source = "http://contoso.example/WinAutoRepair.msi" };
+            var policy = new SelfUpdatePolicy { Enabled = true, Source = "http://contoso.example/WinAutoRepair.msi" };
             Assert.Throws<InvalidOperationException>(() => UpdateFeedResolver.Resolve(policy, new FakeTransport(), CancellationToken.None));
 
             var t = new FakeTransport();
@@ -321,7 +328,7 @@ namespace WinAutoRepair.Core.Tests
             SelfUpdatePlan plan = rig.ReachScheduledWindow(m);
             Assert.NotNull(plan);
             Assert.Equal("Scheduled", plan.Reason);
-            Assert.Null(m.Evaluate(rig.Policy, maintenanceBusy: true)); // nunca durante um ciclo de manutenção
+            Assert.Null(m.Evaluate(rig.Policy, maintenanceBusy: true)); // never during a maintenance cycle
 
             SelfUpdateResult r = m.Run(rig.Policy, plan, checkOnly: false, CancellationToken.None);
             Assert.Equal("InstallStarted", r.Outcome);
@@ -422,7 +429,7 @@ namespace WinAutoRepair.Core.Tests
             power.Inspector.Power = new PowerSnapshot { HasBattery = true, OnAcPower = false, BatteryPercent = 5 };
             SelfUpdateManager pm = power.Manager();
             Assert.Null(power.ReachScheduledWindow(pm));
-            Assert.Contains("bateria", power.State.GetString("SelfUpdateDeferredReason"));
+            Assert.Contains("battery", power.State.GetString("SelfUpdateDeferredReason"));
             power.Inspector.Power.OnAcPower = true;
             Assert.NotNull(pm.Evaluate(power.Policy, maintenanceBusy: false));
 

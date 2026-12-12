@@ -23,7 +23,7 @@ namespace WinAutoRepair.Core
     public static class StateStoreExtensions
     {
         /// <summary>
-        /// Avança LastCoveredOccurrenceUtc de forma monotônica (nunca retrocede no tempo).
+        /// Advances LastCoveredOccurrenceUtc monotonically (never moves backward in time).
         /// </summary>
         public static void AdvanceCoveredOccurrence(this IStateStore store, DateTime? occurrenceUtc)
         {

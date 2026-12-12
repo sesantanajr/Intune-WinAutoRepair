@@ -11,10 +11,18 @@
     Intune uninstall command (the script is packaged inside WinAutoRepair.intunewin):
         powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Uninstall-WinAutoRepair.ps1
 
+    When the "Uninstall protection" policy is enabled, pass its password:
+        powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Uninstall-WinAutoRepair.ps1 -Password "secret"
+    The password is passed to msiexec as UNINSTALL_PASSWORD (a hidden MSI property) and is never printed.
+    A wrong or missing password makes msiexec return 1603 and the agent stays installed.
+
     Exit codes: 0 = removed or not installed, 3010 = removed and restart required,
     any other value = msiexec error code.
 
     ASCII only on purpose.
+
+.PARAMETER Password
+    Uninstall password set in the "Uninstall protection" policy (plain text, not the sha256: form).
 
 .PARAMETER LogDirectory
     Optional folder for verbose msiexec logs (WinAutoRepair-Uninstall-<ProductCode>.log).
@@ -22,8 +30,10 @@
 .NOTES
     https://github.com/sesantanajr/Intune-WinAutoRepair
 #>
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingPlainTextForPassword', 'Password', Justification = 'Intune passes the uninstall password on the command line.')]
 [CmdletBinding()]
 param(
+    [string]$Password,
     [string]$LogDirectory
 )
 
@@ -41,6 +51,13 @@ try {
     $msiexec = Join-Path $env:SystemRoot 'System32\msiexec.exe'
     foreach ($productCode in $products) {
         $arguments = "/x $productCode /qn /norestart"
+        if ($Password) {
+            if ($Password.Contains('"')) {
+                Write-Output 'The password must not contain double quotes.'
+                exit 87
+            }
+            $arguments += ' UNINSTALL_PASSWORD="' + $Password + '"'
+        }
         if ($LogDirectory) {
             $null = New-Item -ItemType Directory -Path $LogDirectory -Force
             $arguments += ' /l*v "' + (Join-Path $LogDirectory ("WinAutoRepair-Uninstall-{0}.log" -f $productCode.Trim('{}'))) + '"'
@@ -54,6 +71,10 @@ try {
             1605  { }                                          # already removed
             3010  { if ($exitCode -eq 0) { $exitCode = 3010 } }
             1641  { if ($exitCode -eq 0) { $exitCode = 3010 } }
+            1603  {
+                Write-Output 'msiexec returned 1603: uninstall protection blocked the removal (wrong or missing -Password) or setup failed. See event 1022 in the Application log.'
+                $exitCode = 1603
+            }
             default { $exitCode = $proc.ExitCode }
         }
     }

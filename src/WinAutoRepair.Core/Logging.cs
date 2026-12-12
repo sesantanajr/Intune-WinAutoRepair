@@ -59,7 +59,8 @@ namespace WinAutoRepair.Core
     {
         string LogDirectory { get; }
         string MainLogPath { get; }
-        void Configure(LoggingPolicy policy, bool readOnly = false);
+        void Configure(bool verbose, bool readOnly = false);
+        bool Verbose { get; }
         void Write(string component, string message, WarLogSeverity severity = WarLogSeverity.Info);
         void WriteEvent(int eventId, string message, EventLogEntryType type = EventLogEntryType.Information);
     }
@@ -71,24 +72,31 @@ namespace WinAutoRepair.Core
         private readonly object _sync = new object();
         private readonly bool _echoConsole;
 
-        private LoggingPolicy _policy = new LoggingPolicy();
+        private bool _verbose;
         private bool _readOnly;
+
+        public bool Verbose => _verbose;
 
         public string LogDirectory { get; private set; } = WarConstants.DefaultImeLogsDir;
         public string MainLogPath => Path.Combine(LogDirectory, WarConstants.MainLogFileName);
 
-        public CmTraceLogger(bool echoConsole = false)
+        private readonly string _directoryOverride;
+
+        /// <param name="echoConsole">Also write to the console (interactive commands).</param>
+        /// <param name="logDirectory">Optional folder instead of the Intune Management Extension logs folder (tests).</param>
+        public CmTraceLogger(bool echoConsole = false, string logDirectory = null)
         {
             _echoConsole = echoConsole;
+            _directoryOverride = logDirectory;
         }
 
-        public void Configure(LoggingPolicy policy, bool readOnly = false)
+        public void Configure(bool verbose, bool readOnly = false)
         {
             lock (_sync)
             {
-                _policy = policy ?? new LoggingPolicy();
+                _verbose = verbose;
                 _readOnly = readOnly;
-                string targetDir = _policy.ResolveLogDirectory();
+                string targetDir = string.IsNullOrWhiteSpace(_directoryOverride) ? WarConstants.DefaultImeLogsDir : _directoryOverride;
 
                 if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows) &&
                     targetDir.StartsWith("C:\\", StringComparison.OrdinalIgnoreCase))
@@ -120,7 +128,7 @@ namespace WinAutoRepair.Core
 
         public void Write(string component, string message, WarLogSeverity severity = WarLogSeverity.Info)
         {
-            if (severity == WarLogSeverity.Verbose && _policy.Level < 2)
+            if (severity == WarLogSeverity.Verbose && !_verbose)
                 return;
 
             string comp = string.IsNullOrWhiteSpace(component) ? "Agent" : component;
@@ -210,7 +218,7 @@ namespace WinAutoRepair.Core
 
         public void WriteEvent(int eventId, string message, EventLogEntryType type = EventLogEntryType.Information)
         {
-            if (!_policy.WriteEventLog || _readOnly) return;
+            if (_readOnly) return;
             if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return;
 
             try
@@ -224,7 +232,7 @@ namespace WinAutoRepair.Core
             }
             catch
             {
-                // Ignorado silenciosamente caso sem privilégio em modo interativo não elevado
+                // Ignored when not elevated (interactive, non-admin)
             }
         }
 
@@ -234,7 +242,7 @@ namespace WinAutoRepair.Core
             {
                 string path = MainLogPath;
                 var fi = new FileInfo(path);
-                long maxBytes = Math.Max(1, _policy.MaxLogSizeMB) * 1024L * 1024L;
+                long maxBytes = WarConstants.MaxLogSizeMB * 1024L * 1024L;
                 if (fi.Exists && fi.Length >= maxBytes)
                 {
                     string archiveName = string.Format(
@@ -253,13 +261,13 @@ namespace WinAutoRepair.Core
                         .OrderByDescending(f => f.Name)
                         .ToList();
 
-                    int keep = Math.Max(1, _policy.MaxLogArchives);
+                    int keep = WarConstants.MaxLogArchives;
                     for (int i = keep; i < archives.Count; i++)
                     {
                         try { archives[i].Delete(); } catch { }
                     }
 
-                    // Rotação simples (.lo_) dos logs auxiliares DISM/SFC caso excedam 2x MaxLogSizeMB
+                    // Simple rotation (.lo_) of the DISM/SFC logs when they exceed 2x MaxLogSizeMB
                     foreach (string aux in new[] { WarConstants.DismLogFileName, WarConstants.SfcLogFileName })
                     {
                         var auxInfo = new FileInfo(Path.Combine(LogDirectory, aux));
