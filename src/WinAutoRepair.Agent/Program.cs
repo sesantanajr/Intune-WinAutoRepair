@@ -323,6 +323,14 @@ namespace WinAutoRepair.Agent
         /// </summary>
         private static int RunUninstallCheck(string[] args)
         {
+            // The protected policy key is readable only by SYSTEM and Administrators: an unelevated caller would
+            // see "not configured" and get a misleading "allowed", so refuse instead.
+            if (!IsAdministratorOrSystem())
+            {
+                Console.Error.WriteLine("ERROR: 'WinAutoRepair.exe uninstall-check' requires Administrator or SYSTEM.");
+                return 5;
+            }
+
             string supplied = args.Length > 1 ? args[1] : string.Empty;
             if (string.Equals(supplied, "--password", StringComparison.OrdinalIgnoreCase))
                 supplied = args.Length > 2 ? args[2] : string.Empty;

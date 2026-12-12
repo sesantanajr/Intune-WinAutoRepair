@@ -119,7 +119,7 @@ Every external effect (registry, process execution, power status, HTTP, the Even
 | Key | Policy | Values (main ones) |
 |---|---|---|
 | root | 1. Enable automatic maintenance | `Enabled`, `OperationMode`, `VerboseLogging` |
-| `Schedule` | 2. Maintenance schedule | `Configured`, `Frequency`, `DayOfWeek`, `DayOfMonth`, `Ordinal`, `Hour`, `Minute`, `JitterMinutes`, `IntervalHours`, `CatchUp` |
+| `Schedule` | 2. Maintenance schedule | `Configured`, `Frequency`, `Hour`, `Minute`, `Sunday`..`Saturday`, `DayOfMonth`, `MonthlyWeekOrdinal`, `IntervalHours`, `RandomJitterMinutes`, `CatchUpIfMissed` |
 | `OnDemand` | 3. Run maintenance now | `Enabled`, `RunToken`, `Scope`, `BypassSafeguards` |
 | `Safeguards` | 4. Power and network conditions | `Configured`, `RequireAcPower`, `MinBatteryPercent`, `PauseOnBatterySaver`, `SkipDismOnMeteredNetwork` |
 | `Repair` | 5. System repair | `Configured`, `RepairSource`, `LimitAccess` |
@@ -182,10 +182,10 @@ The service wakes immediately on a change under the policy key (`RegNotifyChange
 | Weekly | The selected weekday at `Hour:Minute` (default Wednesday 02:00) |
 | Biweekly | Every second week on the selected weekday. Weeks are counted from the Monday of 2024-01-01, so every device agrees on which weeks are active |
 | Monthly on a day | `DayOfMonth`, or the last day of shorter months (`min(day, days in month)`) |
-| Monthly on the Nth weekday | `Ordinal` 1 to 4, or `5` = last, for the selected weekday |
+| Monthly on the Nth weekday | `MonthlyWeekOrdinal` 1 to 4, or `5` = last, for the selected weekday |
 | Every N hours | `IntervalHours` (1 to 168), anchored at 2024-01-01 `Hour:Minute` |
 
-- **Jitter.** A delay from 0 to `JitterMinutes` is added to each occurrence. It is derived from a SHA-256 of the machine name and the occurrence, so each device has a stable, different offset and fleets do not hit the network and servers at the same minute.
+- **Jitter.** A delay from 0 to `RandomJitterMinutes` is added to each occurrence. It is derived from a SHA-256 of the machine name and the occurrence, so each device has a stable, different offset and fleets do not hit the network and servers at the same minute.
 - **On-time tolerance.** An occurrence is "on time" for 20 minutes after its jittered start; after that it counts as missed.
 - **Catch-up.** If an occurrence was missed because the device was off or asleep, and catch-up is on, the cycle runs once after a 5 minute post-boot delay, as long as the missed occurrence is at most 30 days old. `LastCoveredOccurrenceUtc` records the occurrence that was served so it is never run twice.
 - **Fingerprint.** `ScheduleFingerprint` hashes the schedule policy. When it changes, the agent re-baselines to the new schedule and does not run retroactively for the previous one.

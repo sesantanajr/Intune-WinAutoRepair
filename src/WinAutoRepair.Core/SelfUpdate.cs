@@ -615,7 +615,7 @@ namespace WinAutoRepair.Core
                         !string.Equals(su.SignerThumbprint, sig.Thumbprint ?? "", StringComparison.OrdinalIgnoreCase))
                         throw new SecurityException($"signer certificate ({sig.Thumbprint ?? "none"}) does not match the required thumbprint.");
                     if (string.IsNullOrEmpty(expected) && !sig.IsValid)
-                        throw new SecurityException("no integrity evidence: publish SHA256SUMS.txt (or .sha256) next to the MSI, provide the SHA-256 in the policy, or sign the package.");
+                        throw new SecurityException("no integrity evidence: publish SHA256SUMS.txt (or a .sha256 file) next to the MSI, use a manifest with the SHA-256, or sign the package and set the signer thumbprint.");
                 }
 
                 // ---- Package identity ----------------------------------------------------

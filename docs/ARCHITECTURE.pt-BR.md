@@ -119,7 +119,7 @@ Todo efeito externo (registro, execução de processos, status de energia, HTTP,
 | Chave | Política | Valores (principais) |
 |---|---|---|
 | raiz | 1. Enable automatic maintenance | `Enabled`, `OperationMode`, `VerboseLogging` |
-| `Schedule` | 2. Maintenance schedule | `Configured`, `Frequency`, `DayOfWeek`, `DayOfMonth`, `Ordinal`, `Hour`, `Minute`, `JitterMinutes`, `IntervalHours`, `CatchUp` |
+| `Schedule` | 2. Maintenance schedule | `Configured`, `Frequency`, `Hour`, `Minute`, `Sunday`..`Saturday`, `DayOfMonth`, `MonthlyWeekOrdinal`, `IntervalHours`, `RandomJitterMinutes`, `CatchUpIfMissed` |
 | `OnDemand` | 3. Run maintenance now | `Enabled`, `RunToken`, `Scope`, `BypassSafeguards` |
 | `Safeguards` | 4. Power and network conditions | `Configured`, `RequireAcPower`, `MinBatteryPercent`, `PauseOnBatterySaver`, `SkipDismOnMeteredNetwork` |
 | `Repair` | 5. System repair | `Configured`, `RepairSource`, `LimitAccess` |
@@ -182,10 +182,10 @@ O `ScheduleCalculator` é uma função pura sobre a política de agenda e o rel�
 | Weekly | O dia da semana escolhido em `Hour:Minute` (padrão: quarta-feira 02:00) |
 | Biweekly | A cada duas semanas no dia da semana escolhido. As semanas são contadas a partir da segunda-feira de 2024-01-01, então todos os dispositivos concordam sobre quais semanas estão ativas |
 | Monthly on a day | `DayOfMonth`, ou o último dia nos meses mais curtos (`min(dia, dias do mês)`) |
-| Monthly on the Nth weekday | `Ordinal` de 1 a 4, ou `5` = último, para o dia da semana escolhido |
+| Monthly on the Nth weekday | `MonthlyWeekOrdinal` de 1 a 4, ou `5` = último, para o dia da semana escolhido |
 | Every N hours | `IntervalHours` (1 a 168), ancorado em 2024-01-01 `Hour:Minute` |
 
-- **Atraso aleatório (jitter).** Um atraso de 0 até `JitterMinutes` é somado a cada ocorrência. Ele vem de um SHA-256 do nome da máquina e da ocorrência, então cada dispositivo tem um deslocamento estável e diferente, e a frota não atinge a rede e os servidores no mesmo minuto.
+- **Atraso aleatório (jitter).** Um atraso de 0 até `RandomJitterMinutes` é somado a cada ocorrência. Ele vem de um SHA-256 do nome da máquina e da ocorrência, então cada dispositivo tem um deslocamento estável e diferente, e a frota não atinge a rede e os servidores no mesmo minuto.
 - **Tolerância de pontualidade.** Uma ocorrência está "no horário" por 20 minutos após o início com o atraso; depois disso é considerada perdida.
 - **Catch-up.** Se uma ocorrência foi perdida porque o dispositivo estava desligado ou suspenso e o catch-up está ligado, o ciclo roda uma vez depois de 5 minutos de espera pós-boot, desde que a ocorrência perdida tenha no máximo 30 dias. `LastCoveredOccurrenceUtc` registra a ocorrência atendida para que nunca rode duas vezes.
 - **Impressão digital.** `ScheduleFingerprint` é um hash da política de agenda. Quando muda, o agente reposiciona a linha de base na nova agenda e não executa retroativamente a anterior.
