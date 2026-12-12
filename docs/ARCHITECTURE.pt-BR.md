@@ -4,7 +4,7 @@
 
 O WinAutoRepair 3.0 é um serviço nativo do Windows (`WinAutoRepair.exe`, .NET Framework 4.8, x64) empacotado em um MSI. Ele roda como `NT AUTHORITY\SYSTEM`, lê a configuração de oito políticas baseadas em ADMX e, na agenda definida, libera espaço em disco em todos os perfis de usuário e depois repara o repositório de componentes e os arquivos do sistema com DISM e SFC. Esta página descreve o funcionamento interno. Para as configurações em si veja a [referência de políticas](POLICIES.pt-BR.md); para o modelo de ameaças veja o [SECURITY.md](../SECURITY.md#português).
 
-**Conteúdo:** [Decisões de projeto](#decisões-de-projeto) · [Componentes](#componentes) · [Mapa do código](#mapa-do-código) · [Instalador](#instalador) · [Estrutura do registro](#estrutura-do-registro) · [Laço do serviço e prioridade do plano](#laço-do-serviço-e-prioridade-do-plano) · [Modelo de agendamento](#modelo-de-agendamento) · [Ciclo de manutenção](#ciclo-de-manutenção) · [Motor de limpeza](#motor-de-limpeza) · [Fluxo de reparo](#fluxo-de-reparo) · [Retomada e checkpoints](#retomada-e-checkpoints) · [Controle de processos](#controle-de-processos-job-object) · [Condições de energia e rede](#condições-de-energia-e-rede) · [Autoatualização](#autoatualização) · [Proteção contra desinstalação](#proteção-contra-desinstalação) · [Logs, resumo e eventos](#logs-resumo-e-eventos) · [Constantes do motor](#constantes-do-motor)
+**Conteúdo:** [Decisões de projeto](#decisões-de-projeto) · [Componentes](#componentes) · [Mapa do código](#mapa-do-código) · [Instalador](#instalador) · [Estrutura do registro](#estrutura-do-registro) · [Laço do serviço e prioridade do plano](#laço-do-serviço-e-prioridade-do-plano) · [Modelo de agendamento](#modelo-de-agendamento) · [Ciclo de manutenção](#ciclo-de-manutenção) · [Motor de limpeza](#motor-de-limpeza) · [Fluxo de reparo](#fluxo-de-reparo) · [Retomada e checkpoints](#retomada-e-checkpoints) · [Controle de processos](#controle-de-processos-job-object) · [Condições de energia e rede](#condições-de-energia-e-rede) · [Autoatualização](#autoatualização) · [Proteção contra desinstalação](#proteção-contra-desinstalação) · [Linha de comando](#linha-de-comando) · [Logs, resumo e eventos](#logs-resumo-e-eventos) · [Constantes do motor](#constantes-do-motor)
 
 ## Decisões de projeto
 
@@ -15,7 +15,7 @@ O WinAutoRepair 3.0 é um serviço nativo do Windows (`WinAutoRepair.exe`, .NET 
 | Políticas ADMX, sem configuração por JSON ou script | A configuração é uma política padrão do Windows (`HKLM\SOFTWARE\Policies`), entregue pelo Policy CSP do Intune ou pelo Group Policy e lida em tempo real. |
 | Oito políticas, ADML somente em inglês | Tudo que não vale um ajuste é um padrão fixo do motor ([constantes](#constantes-do-motor)). O Intune só importa modelos en-US de qualquer forma. |
 | .NET Framework 4.8 (`net48`), sem dependências externas | Presente em todo Windows 11. Até o leitor e o gravador de JSON são próprios (`MiniJson`, `SimpleJson`). |
-| Limpador nativo em vez de só `cleanmgr` | O `cleanmgr` executado como SYSTEM só enxerga o perfil do SYSTEM. O agente percorre os perfis por conta própria e ainda aciona os manipuladores do Disk Cleanup. |
+| Limpador nativo em vez de só `cleanmgr` | O `cleanmgr` executado como SYSTEM só enxerga o perfil do SYSTEM. O agente percorre os perfis por conta própria e ainda aciona os manipuladores do Disk Cleanup, mas só dentro do serviço SYSTEM: fora dele o `cleanmgr` pode esperar para sempre por uma janela oculta, então uma execução no console ignora essa etapa. |
 | O agente nunca reinicia o dispositivo | Um reinício pendente adia o reparo e gera o evento 1004; reiniciar é decisão do usuário ou da ferramenta de gerenciamento. |
 
 ## Componentes
@@ -94,7 +94,7 @@ installer/
 ADMX/                       WinAutoRepair.admx e en-US/WinAutoRepair.adml
 Intune/                     Detecção e desinstalação Win32, Remediations, Custom compliance
 tools/                      Build-Release.ps1, New-PolicyReference.py, ferramentas de capturas de tela
-tests/                      Testes unitários xUnit (25) e a suíte Pester de ponta a ponta (executada como SYSTEM no CI)
+tests/                      Testes unitários xUnit (26) e a suíte Pester de ponta a ponta (executada como SYSTEM no CI)
 ```
 
 Todo efeito externo (registro, execução de processos, status de energia, HTTP, Log de Eventos) fica atrás de uma interface (`IStateStore`, `IToolExecutor`, `ISystemInspector`, `IWarLogger`, `IUpdateTransport`, `IUpdatePackageVerifier`, `IUpdateInstaller`). Por isso o planejador, a agenda, a máquina de estados da autoatualização e o esquema de políticas têm testes unitários sem precisar de um serviço do Windows.
@@ -133,7 +133,7 @@ Todos os inteiros são validados por faixa em um único esquema: valores fora da
 
 | Grupo | Valores |
 |---|---|
-| Ciclo | `RunState` (`Running`, `Interrupted`, ...), `CompletedSteps`, `CurrentStep`, `ResumeAttempts`, `ActiveStartedUtc`, `ActiveBootId`, `ActiveMode`, `ActiveOccurrenceUtc`, `ActiveReason` |
+| Ciclo | `RunState` (`Running`, `Interrupted`, ...), `CompletedSteps`, `CurrentStep`, `ResumeAttempts`, `ActiveStartedUtc`, `ActiveBootId`, `ActiveMode`, `ActiveBypassSafeguards`, `ActiveOccurrenceUtc`, `ActiveReason` |
 | Último resultado | `LastRun*`, `LastSuccessUtc`, `LastCoveredOccurrenceUtc`, `LastProcessedToken`, `PendingServiceTrigger` |
 | Adiamento | `DeferredRepairSinceUtc`, `DeferredOccurrenceUtc`, `LastWinSxSCleanupUtc` |
 | Detecção de mudanças | `ScheduleFingerprint`, `PolicyFingerprint` |
@@ -166,10 +166,10 @@ O `SyncPolicyAndEvaluate` escolhe **um** plano, nesta ordem:
 
 | Prioridade | Plano | Condição |
 |---|---|---|
-| 1 | **Retomar** um ciclo interrompido | `RunState` é `Running` ou `Interrupted` e o id do boot mudou (ou o serviço reiniciou): retoma se menos de 3 tentativas foram usadas, depois de 5 minutos de espera pós-boot. Caso contrário o ciclo é marcado como falho (evento 1002). |
+| 1 | **Retomar** um ciclo interrompido | `RunState` é `Running` ou `Interrupted` e o id do boot mudou (ou o serviço reiniciou): retoma se menos de 3 tentativas foram usadas, depois de 5 minutos de espera pós-boot, com o modo e o flag de bypass (`ActiveBypassSafeguards`) com que começou. Caso contrário o ciclo é marcado como falho (evento 1002). |
 | 2 | **Reparo adiado** | Um reparo foi adiado por reinício pendente e o dispositivo reiniciou: executa um ciclo só de reparo. |
-| 3 | **Sob demanda** | O `RunToken` da política 3 difere de `LastProcessedToken`. Funciona mesmo com a manutenção agendada desligada. |
-| 4 | **Gatilho do serviço** | `WinAutoRepair.exe trigger` (comando 128 do SCM) definiu `PendingServiceTrigger`. |
+| 3 | **Sob demanda** | O `RunToken` da política 3 difere de `LastProcessedToken`. Funciona mesmo com a manutenção agendada desligada. Roda com o flag *Ignore power and network conditions* da política. |
+| 4 | **Gatilho do serviço** | `WinAutoRepair.exe trigger` (comando 128 do SCM) definiu `PendingServiceTrigger`. Usa o Operation mode efetivo, funciona mesmo com a manutenção agendada desligada e respeita as condições de energia e rede. |
 | 5 | **Agenda** | Exige a política 1 habilitada: há uma ocorrência devida, ou perdida e com catch-up aplicável. |
 
 ## Modelo de agendamento
@@ -198,7 +198,7 @@ flowchart TD
   PG -- não --> DEF["Espera: evento 1003<br/>(uma vez por motivo)"]
   PG -- sim --> S0["Evento 1010: ciclo iniciado<br/>RunState = Running"]
   S0 --> M{"O modo inclui<br/>limpeza?"}
-  M -- sim --> C1["Etapa: Cleanup<br/>limpador nativo, depois cleanmgr<br/>(Audit: só estimativa)"]
+  M -- sim --> C1["Etapa: Cleanup<br/>limpador nativo, depois cleanmgr<br/>(cleanmgr: só no serviço SYSTEM,<br/>Audit: só estimativa)"]
   M -- não --> R
   C1 --> R{"O modo inclui<br/>reparo?"}
   R -- sim --> R1["Etapa: Repair<br/>veja Fluxo de reparo"]
@@ -213,7 +213,7 @@ flowchart TD
 
 | Etapa | Nome nos logs e no estado | O que executa |
 |---|---|---|
-| 1 | `FileCleanup`, depois `Cleanmgr` | O limpador nativo e depois `cleanmgr /sagerun:4242` apenas com os manipuladores dos grupos habilitados. Em *Audit only*: `FileCleanup_Estimate`, uma simulação que não apaga nada. |
+| 1 | `FileCleanup`, depois `Cleanmgr` | O limpador nativo e depois `cleanmgr /sagerun:4242` apenas com os manipuladores dos grupos habilitados. `Cleanmgr` é reportado como *Skipped* quando o ciclo não roda dentro do serviço SYSTEM (um `run` no console). Em *Audit only*: `FileCleanup_Estimate`, uma simulação que não apaga nada. |
 | 2 | `DISM_RestoreHealth`, `SFC_Pass1`, `SFC_Pass2`, ou `RepairDeferred` / `DiskSpaceCheck` | Veja o [Fluxo de reparo](#fluxo-de-reparo). Em *Audit only*: `DISM_ScanHealth` e `SFC_VerifyOnly`. |
 | 3 | `ComponentCleanup` | `DISM /Online /Cleanup-Image /StartComponentCleanup` (mais `/ResetBase` se habilitado). Só quando o ciclo não é de auditoria, o modo inclui limpeza, o grupo *Windows Update files* ou *Reset base* está ligado, passaram pelo menos 7 dias desde a última execução e não há reinício pendente. |
 
@@ -231,7 +231,7 @@ O `DiskCleaner` roda no serviço como SYSTEM. Ele enumera os diretórios de perf
 | **Error reports and logs** | Filas do WER em `ProgramData` e por perfil, `CrashDumps`, `Minidump`, `LiveKernelReports` (`*.dmp`), `MEMORY.DMP` e logs `CbsPersist_*` com mais de 7 dias |
 | **System caches** | `thumbcache_*` e `iconcache_*` (sempre limpos, idade 0), cache de shaders do DirectX (`D3DSCache`), caches de shaders de NVIDIA, AMD e Intel |
 | **Recycle Bin** | Cada unidade fixa, cada pasta de SID; um item é removido quando o `LastWriteTime` do metadado `$I` (o momento da exclusão) é mais antigo que `RecycleBinMinAgeDays` (0 = tudo); `$R` e `$I` são removidos juntos |
-| Previous Windows installation, Old driver packages, Reset base | Desligados por padrão; tratados pelos manipuladores do `cleanmgr` e por `/ResetBase` |
+| Previous Windows installation, Old driver packages, Reset base | Desligados por padrão. Os dois primeiros não têm alvo nativo: são executados só pelos seus manipuladores do `cleanmgr`, então só rodam no serviço SYSTEM. Reset base acrescenta `/ResetBase` à limpeza do repositório de componentes |
 
 Regras de segurança, aplicadas no código e cobertas pelos testes de ponta a ponta:
 
@@ -239,7 +239,7 @@ Regras de segurança, aplicadas no código e cobertas pelos testes de ponta a po
 - **Filtro de idade.** Um arquivo só é apagado quando o mais novo entre a data de criação e a de última gravação é mais antigo que o corte (`MinFileAgeDays`, padrão 2).
 - Arquivos em uso e arquivos com acesso negado são ignorados sem fazer o ciclo falhar. Diretórios que ficam vazios são removidos, mas nunca a própria raiz do alvo.
 - **Simulação.** Em *Audit only* o mesmo percurso roda e apenas conta bytes e arquivos.
-- **`cleanmgr`.** `StateFlags4242` é definido como 2 só para os manipuladores dos grupos habilitados e limpo em todos os outros; então `cleanmgr /sagerun:4242` roda com limite de 60 minutos. Os flags são limpos de novo na desinstalação do produto.
+- **`cleanmgr` só no serviço SYSTEM.** O `cleanmgr` foi feito para um usuário interativo e, iniciado de um console de administrador, esperou para sempre por uma janela oculta no CI. Por isso a etapa verifica a identidade do processo: fora do SYSTEM ela é ignorada com a mensagem *Disk Cleanup handlers run only in the SYSTEM service (use 'WinAutoRepair.exe trigger')*, e o limpador nativo e a limpeza do repositório de componentes continuam rodando. No serviço, `StateFlags4242` é definido como 2 só para os manipuladores dos grupos habilitados e limpo em todos os outros; então `cleanmgr /sagerun:4242` roda com limite de 60 minutos. Os flags são limpos de novo na desinstalação do produto.
 
 ## Fluxo de reparo
 
@@ -262,7 +262,7 @@ flowchart TD
   S2 --> OUT["Classifica o resultado"]
 ```
 
-- O DISM sempre roda com `/NoRestart /English /LogPath <logs>\WinAutoRepair-DISM.log /LogLevel:3`.
+- O DISM sempre roda com `/English /LogPath <logs>\WinAutoRepair-DISM.log /LogLevel:3`, mais `/NoRestart` no `/RestoreHealth` e na limpeza do repositório de componentes. A origem de reparo (`/Source`) e `/LimitAccess` são acrescentados somente ao `/RestoreHealth`; o `/ScanHealth` (Audit only, redes limitadas) nunca os usa.
 - O resultado do `SFC` é lido principalmente das linhas `[SR]`, independentes de idioma, que ele grava no `CBS.log` (copiadas para `WinAutoRepair-SFC.log`); o texto localizado do console é só alternativa. Classes: sem violações, reparado, sem reparo, corrupção encontrada (somente verificação), reinício pendente, falha.
 - A segunda passada do SFC só roda quando a primeira reparou algo ou não conseguiu reparar tudo, para provar que os reparos se mantiveram.
 - O agente nunca reinicia o dispositivo. Se o reparo deixar um reinício pendente, o evento **1004** é gravado junto com o resultado do ciclo.
@@ -274,7 +274,7 @@ Um ciclo é uma lista de etapas. Depois de cada etapa o orquestrador a registra 
 | Evento | O que acontece |
 |---|---|
 | Parada do serviço, desligamento ou reinício durante uma etapa | O cancelamento encerra a árvore de processos filhos, `RunState` vira `Interrupted`, a etapa não é marcada como concluída e o evento **1011** é gravado. |
-| Próxima inicialização | `ResumeAttempts` aumenta e o ciclo retoma **da etapa inacabada**, pulando as concluídas, depois de 5 minutos de espera pós-boot. |
+| Próxima inicialização | `ResumeAttempts` aumenta e o ciclo retoma **da etapa inacabada**, pulando as concluídas, depois de 5 minutos de espera pós-boot. O ciclo mantém o modo e o flag de bypass: uma execução sob demanda iniciada com *Ignore power and network conditions* é retomada com o mesmo bypass (`ActiveBypassSafeguards`), enquanto uma execução agendada é retomada sob as condições normais. |
 | Terceira tentativa com falha | O ciclo é marcado como falho (evento 1002) para que um ciclo com defeito não entre em laço. |
 | Queda de energia | Nenhum cancelamento roda, mas os checkpoints já gravados sobrevivem; o id do boot é diferente, então vale a mesma lógica de retomada. |
 
@@ -286,7 +286,7 @@ O `ProcessRunner` inicia toda ferramenta externa oculta, com a entrada padrão f
 
 ## Condições de energia e rede
 
-Avaliadas antes de um ciclo começar (e antes de uma autoatualização instalar), a menos que uma execução sob demanda use *bypass*.
+Avaliadas antes de um ciclo começar (e antes de uma autoatualização agendada instalar), a menos que a execução use *bypass* (política 3 *Ignore power and network conditions*, ou `run --force`).
 
 | Regra (política 4) | Padrão | Efeito |
 |---|---|---|
@@ -297,6 +297,10 @@ Avaliadas antes de um ciclo começar (e antes de uma autoatualização instalar)
 | `SkipDismOnMeteredNetwork` | ligado | Em conexão limitada e sem origem local de reparo, o DISM só verifica (sem download) |
 
 Uma conexão limitada é detectada pelo `INetworkCostManager` do Windows (fixa, variável, acima do limite de dados ou em roaming), com o estado da interface WWAN como alternativa. Uma espera é registrada e exibida como o evento **1003** uma vez por motivo, e o ciclo começa assim que a condição passa.
+
+**O que o *bypass* ignora.** A verificação de energia acima, o adiamento do reparo por reinício pendente, a verificação de 1024 MB livres e a regra de somente verificar em redes limitadas. Ele é guardado no checkpoint do ciclo, então sobrevive a uma interrupção (veja [Retomada e checkpoints](#retomada-e-checkpoints)).
+
+**Autoatualização e as condições.** Uma autoatualização agendada sempre espera uma rede sem limite de dados e respeita as regras de energia, qualquer que seja o estado das caixas da política 4 (essas duas condições são fixas na 3.0). `WinAutoRepair.exe update --now` é a exceção: ele ignora as duas e o estado *Enable* da política, e só espera enquanto um ciclo de manutenção segura o mutex.
 
 ## Autoatualização
 
@@ -338,7 +342,7 @@ flowchart TD
 
 **Agenda e condições.** A autoatualização tem agenda própria, guardada na própria chave de política `SelfUpdate` (padrão: semanal, terça-feira às 12:00, com até 120 minutos de atraso aleatório). Uma ocorrência está no horário por 60 minutos; depois disso vira catch-up e espera o atraso pós-boot. Ela nunca inicia enquanto o mutex de manutenção está ocupado e respeita as [condições de energia e rede](#condições-de-energia-e-rede).
 
-**Fixo na 3.0** (não são mais opções de política): modo (baixar e instalar; `update --check` apenas valida), somente versões estáveis, condições de energia e de rede limitada sempre respeitadas, proxy do sistema, sem campo de hash esperado (o hash vem da origem) e uma impressão digital de assinante fixada sempre torna a assinatura obrigatória.
+**Fixo na 3.0** (não são mais opções de política): modo (baixar e instalar; `update --check` apenas valida), somente versões estáveis, condições de energia e de rede limitada sempre respeitadas nas atualizações agendadas, proxy do sistema, sem campo de hash esperado (o hash vem da origem) e uma impressão digital de assinante fixada sempre torna a assinatura obrigatória. As versões oficiais não têm assinatura Authenticode (o workflow de release não tem etapa de assinatura); por isso, com a origem padrão, a evidência de integridade é o SHA-256 publicado na mesma versão; veja o [SECURITY.md](../SECURITY.md#integridade-da-autoatualização).
 
 ## Proteção contra desinstalação
 
@@ -362,10 +366,28 @@ sequenceDiagram
 ```
 
 - **Onde roda.** `CA_UninstallCheck` é uma ação personalizada adiada, sem representação de usuário (SYSTEM), que executa `WinAutoRepair.exe uninstall-check "[UNINSTALL_PASSWORD]"` (`HideTarget`, para manter o valor fora do log do MSI). Condição: `REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE`, então reparos, atualizações e autoatualizações nunca são bloqueados.
-- **Verificação.** A senha informada é comparada em tempo constante com o valor da política. Para um valor guardado como `sha256:<hex>`, a senha informada passa antes por SHA-256 e é comparada com o hash guardado. A linha de comando e o script do Intune sempre levam a senha em texto simples; aspas duplas não são permitidas nela.
+- **Verificação.** A senha informada é comparada em tempo constante com o valor da política. Para um valor guardado como `sha256:<hex>`, a senha informada passa antes por SHA-256 e é comparada com o hash guardado. A linha de comando e o script do Intune sempre levam a senha em texto simples; aspas duplas não são permitidas nela (o script termina com 87 se encontrar uma).
+- **Elevação.** O `uninstall-check` precisa rodar elevado (Administrator ou SYSTEM). A chave de política só é legível por SYSTEM e Administrators, então um chamador sem elevação enxergaria "não configurado" e receberia um "permitido" enganoso; em vez disso o comando mostra um erro e termina com **5**. Códigos de saída: 0 permitido, 1 bloqueado (o MSI converte em 1603 e reverte), 5 sem elevação.
 - **Proteção da chave.** Enquanto a política está habilitada, a cada ciclo o serviço chama `HardenPolicyKey`: `UninstallProtection` recebe uma DACL protegida (sem herança) com SYSTEM em controle total e Administrators somente leitura. O Policy CSP do Intune e o Group Policy gravam como SYSTEM, então continuam funcionando; um administrador que queira alterar o valor precisa antes assumir a propriedade.
 - **Limpeza na desinstalação.** Após uma remoção autorizada, `CA_CleanupOnUninstall` (`cleanup-uninstall`) limpa os flags `StateFlags4242`, exclui `HKLM\SOFTWARE\WinAutoRepair` e `%ProgramData%\WinAutoRepair` e grava o evento 1021. Os logs do Intune permanecem para diagnóstico.
 - **Alcance.** É resistência a adulteração, não uma barreira contra administradores locais; veja o [modelo de ameaças](../SECURITY.md#proteção-contra-desinstalação).
+
+## Linha de comando
+
+A CLI é o mesmo `WinAutoRepair.exe` do serviço. Ela nunca abre uma porta de rede: `trigger` e `update --now` gravam um flag na chave de estado e acordam o serviço por um comando personalizado do SCM (iniciando-o antes, se estiver parado).
+
+| Comando | Elevação | O que faz | Código de saída |
+|---|---|---|---|
+| `status [--json]` | Não | Relatório da política efetiva, do estado e da autoatualização. Executar o programa sem argumentos em um console interativo faz o mesmo | 0 |
+| `policy [--json]` | Não | A política efetiva em JSON. A senha de desinstalação nunca faz parte dela | 0 |
+| `trigger` | Sim | Define `PendingServiceTrigger` e envia o comando 128 do SCM. O serviço executa um ciclo com o Operation mode efetivo, mesmo com a manutenção agendada desligada, sob as condições normais de energia e rede | 0, 1 (serviço inacessível), 5 |
+| `run [--force] [--audit \| --repair-only \| --cleanup-only] [--verbose]` | Sim | Executa o ciclo no processo do console, sob o mesmo mutex global (se o serviço já estiver executando um ciclo, informa isso e não faz nada). Recusa-se a rodar quando *Enable automatic maintenance* não está habilitada, a menos que use `--force`; `--force` também ignora as condições de energia e rede. Os manipuladores da Limpeza de Disco são ignorados (não é o serviço SYSTEM). Ctrl+C cancela com segurança e mantém o checkpoint | 0, 1 (ciclo falhou, ou política não habilitada sem `--force`), 5 |
+| `update [--check] [--json]` | Sim | Resolve a origem, baixa e verifica o pacote, nunca instala. Funciona mesmo que *Agent self-update* não esteja habilitada | 0 atual, 10 atualização disponível, 1 falha, 5 |
+| `update --now` | Sim | Define o flag de atualização manual e envia o comando 130 do SCM; o serviço baixa, verifica e instala | 0, 1, 5 |
+| `version`, `help` | Não | | 0 |
+| `uninstall-check`, `cleanup-uninstall`, `service` | Interno | Chamados pelo MSI e pelo Gerenciador de Controle de Serviços. O `uninstall-check` também exige elevação (veja [Proteção contra desinstalação](#proteção-contra-desinstalação)) | |
+
+Um comando desconhecido mostra um erro e termina com 2.
 
 ## Logs, resumo e eventos
 
@@ -374,8 +396,8 @@ Pasta: `C:\ProgramData\Microsoft\IntuneManagementExtension\Logs`, coletada pelo 
 | Arquivo | Conteúdo |
 |---|---|
 | `WinAutoRepair.log` | Formato CMTrace, UTF-8 com BOM. Rotacionado aos 5 MB para `WinAutoRepair-yyyyMMdd-HHmmss.log`, 4 arquivos mantidos. `VerboseLogging` (política 1) acrescenta detalhes |
-| `WinAutoRepair-DISM.log` | O log do próprio DISM, `/LogLevel:3` |
-| `WinAutoRepair-SFC.log` | As linhas `[SR]` extraídas do `CBS.log` (UTF-8 com BOM, acrescentado pela segunda passada, rotacionado aos 10 MB) |
+| `WinAutoRepair-DISM.log` | O log do próprio DISM, `/LogLevel:3`. Movido para um arquivo `.lo_` aos 10 MB (o dobro do limite do log principal) |
+| `WinAutoRepair-SFC.log` | As linhas `[SR]` extraídas do `CBS.log` (UTF-8 com BOM, reescrito a cada execução do SFC, exceto que a segunda passada acrescenta; movido para um arquivo `.lo_` aos 10 MB) |
 | `WinAutoRepair-Summary.json` | `schemaVersion` `3.0`: `generatedUtc`, `computerName`, `osVersion`, `agentVersion`, `lastRun` (resultado de cada etapa) e `status` |
 | `WinAutoRepair-SelfUpdate-msiexec.log` | Log detalhado do `msiexec` da última autoatualização |
 

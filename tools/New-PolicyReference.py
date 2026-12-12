@@ -119,7 +119,7 @@ PT_DOC = {
             "**Source** (vazio = versões oficiais no GitHub): `owner/repositório` ou `https://github.com/owner/repositório` (última versão de um repositório, por exemplo um fork); `https://servidor/caminho/WinAutoRepair-update.json` ou `.../WinAutoRepair.msi` (seu servidor web, somente HTTPS); `\\\\servidor\\compartilhamento\\WinAutoRepair` ou `D:\\Pacotes` (compartilhamento ou pasta local com o MSI e o `SHA256SUMS.txt`). Usa o proxy configurado no dispositivo.",
             "**Pin to version** instala exatamente essa versão e permanece nela (vazio = a mais recente estável).",
             "**Signer certificate thumbprint**: quando definido, só é instalado um MSI com assinatura Authenticode válida desse certificado.",
-            "Todo pacote é verificado antes da instalação: hash SHA-256 da versão, `UpgradeCode` do MSI e versão mais nova que a instalada (ou igual à versão fixada). A atualização espera enquanto a manutenção roda, respeita **Power and network conditions** e é confirmada após o serviço reiniciar (eventos 1030 a 1034). Instalar uma versão mais antiga nunca é permitido.",
+            "Todo pacote é verificado antes da instalação: hash SHA-256 da versão, `ProductName` e `UpgradeCode` do MSI e versão mais nova que a instalada (ou igual à versão fixada). A atualização espera enquanto a manutenção roda, respeita **Power and network conditions** e é confirmada após o serviço reiniciar (eventos 1030 a 1034). Instalar uma versão mais antiga nunca é permitido.",
             "A agenda de autoatualização usa os mesmos campos de **Maintenance schedule**, com padrões próprios (semanal, terça-feira às 12:00, atraso aleatório de até 120 minutos, catch-up ligado).",
         ],
     },
@@ -134,6 +134,89 @@ PT_DOC = {
         ],
     },
 }
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Behavior notes that go beyond the ADML help text (verified against the engine). EXTRA_EN and EXTRA_PT must stay in
+# step: same policies, same number of notes, same order. They are shown after the summary in both languages.
+# ---------------------------------------------------------------------------------------------------------------------
+EXTRA_EN = {
+    "WAR_Maintenance": [
+        "`WinAutoRepair.exe trigger` starts a cycle in the service with the effective Operation mode even when this policy is not enabled, under the normal power and network conditions. `WinAutoRepair.exe run` in a console refuses to run unless this policy is enabled or you add `--force`.",
+        "Scheduled maintenance and the other sources of a cycle share one mutex: only one cycle runs at a time on a device.",
+    ],
+    "WAR_Schedule": [
+        "An occurrence counts as on time for 20 minutes after its randomized start. Later than that it is a catch-up, which waits for the 5 minute post-boot delay (and is skipped when it is more than 30 days old or when catch-up is off).",
+        "A scheduled run that is interrupted by a restart, shutdown or service stop resumes after the next boot under the normal power and network conditions.",
+    ],
+    "WAR_OnDemand": [
+        "**Ignore power and network conditions** also skips the pending-restart deferral of the repair, the 1024 MB free-space check of the system drive and the scan-only rule for metered networks.",
+        "If a run started with that option is interrupted (service stop, shutdown, restart), it resumes after the restart with the same bypass. A scheduled run resumes under the normal conditions.",
+        "The token is remembered on the device as soon as its run starts, so an interrupted run resumes by itself and the same token is never started again.",
+    ],
+    "WAR_Safeguards": [
+        "These conditions apply to every run (scheduled, on demand, `WinAutoRepair.exe trigger`, a resumed run) unless the run bypasses them: **Run maintenance now** with *Ignore power and network conditions*, and `run --force`.",
+        "A scheduled self-update always waits for an unmetered network and honors the AC and battery conditions, whatever the metered-network checkbox says. `WinAutoRepair.exe update --now` skips both.",
+    ],
+    "WAR_Repair": [
+        "The repair source and *Use only the repair source* apply to `DISM /RestoreHealth` only. The scan-only runs (*Audit only* and metered networks) never use them.",
+        "DISM runs with `/English`, `/LogLevel:3` and, for the repair and the component store cleanup, `/NoRestart`. The agent never restarts the device: when the repair leaves a restart pending it raises event 1004.",
+        "The repair fails instead of starting when the system drive has less than 1024 MB free, unless the run bypasses the power and network conditions.",
+    ],
+    "WAR_Cleanup": [
+        "The native cleaner covers every profile on the device (local, domain and Entra ID accounts, signed in or not), the Windows and system-service temp folders and the Recycle Bin of every fixed drive. It runs wherever the cycle runs, including a console `WinAutoRepair.exe run`.",
+        "The Windows Disk Cleanup handlers (`cleanmgr /sagerun:4242`) of the checked groups run **only inside the SYSTEM service**. A console `run` skips them (\"Disk Cleanup handlers run only in the SYSTEM service (use 'WinAutoRepair.exe trigger').\") and still runs the native cleaner and the component store cleanup. *Previous Windows installation* and *Old driver packages* have no native cleaner, so they take effect only when the service runs the cycle: the schedule, **Run maintenance now** or `trigger`.",
+        "Component store cleanup (`DISM /StartComponentCleanup`, plus `/ResetBase` when enabled) runs after the repair, at most every 7 days, never with a restart pending, and only in cycles that include cleanup (*Full* or *Disk cleanup only*, not *Audit only*) while *Windows Update files* or *Reset base* is checked.",
+    ],
+    "WAR_SelfUpdate": [
+        "Before `msiexec` runs the package must pass: a matching SHA-256 (from `SHA256SUMS.txt`, a `.sha256` file or the manifest) and/or a valid Authenticode signature; the MSI `ProductName` (`WinAutoRepair`), `UpgradeCode` and `ProductVersion` (equal to the announced version); and the version rule (newer than installed, or the pinned version; never a downgrade). With neither a hash nor a signature the package is rejected with: *no integrity evidence: publish SHA256SUMS.txt (or a .sha256 file) next to the MSI, use a manifest with the SHA-256, or sign the package and set the signer thumbprint.*",
+        "The official releases are not Authenticode-signed, so with the default source the evidence is the SHA-256 published in the same release. To pin a signer, sign the MSI with your own certificate and use a source you control.",
+        "`WinAutoRepair.exe update --check` (download and verify, never install) and `update --now` work even when this policy is not enabled. `update --now` skips the power and metered-network conditions but still waits while a maintenance cycle runs.",
+    ],
+    "WAR_UninstallProtection": [
+        "The check runs inside the MSI as a deferred SYSTEM custom action (`WinAutoRepair.exe uninstall-check`). Started by hand, that command needs an elevated prompt and exits with 5 otherwise.",
+        "Only an *Enabled* policy with a non-empty password is active. The Intune uninstall script finds the product by its fixed `UpgradeCode` and exits with 87 when the password contains a double quote.",
+    ],
+}
+
+EXTRA_PT = {
+    "WAR_Maintenance": [
+        "`WinAutoRepair.exe trigger` inicia um ciclo no serviço com o Operation mode efetivo mesmo que esta política não esteja habilitada, sob as condições normais de energia e rede. `WinAutoRepair.exe run` em um console se recusa a rodar se esta política não estiver habilitada, a menos que você acrescente `--force`.",
+        "A manutenção agendada e as demais origens de um ciclo compartilham um único mutex: só um ciclo roda por vez em um dispositivo.",
+    ],
+    "WAR_Schedule": [
+        "Uma ocorrência está \"no horário\" por 20 minutos depois do início com atraso aleatório. Depois disso ela é um catch-up, que espera o atraso de 5 minutos depois do boot (e é ignorado quando tem mais de 30 dias ou quando o catch-up está desligado).",
+        "Uma execução agendada interrompida por reinício, desligamento ou parada do serviço é retomada depois do próximo boot, sob as condições normais de energia e rede.",
+    ],
+    "WAR_OnDemand": [
+        "**Ignore power and network conditions** também ignora o adiamento do reparo por reinício pendente, a verificação de 1024 MB livres na unidade do sistema e a regra de somente verificar em redes limitadas.",
+        "Se uma execução iniciada com essa opção for interrompida (parada do serviço, desligamento, reinício), ela é retomada depois do reinício com o mesmo bypass. Uma execução agendada é retomada sob as condições normais.",
+        "O token fica registrado no dispositivo assim que a execução começa; por isso uma execução interrompida é retomada sozinha e o mesmo token nunca é iniciado de novo.",
+    ],
+    "WAR_Safeguards": [
+        "Essas condições valem para toda execução (agendada, sob demanda, `WinAutoRepair.exe trigger`, execução retomada), a menos que a execução as ignore: **Run maintenance now** com *Ignore power and network conditions* e `run --force`.",
+        "Uma autoatualização agendada sempre espera uma rede sem limite de dados e respeita as condições de tomada e bateria, qualquer que seja a caixa de rede limitada. `WinAutoRepair.exe update --now` ignora as duas.",
+    ],
+    "WAR_Repair": [
+        "A origem de reparo e *Use only the repair source* valem somente para `DISM /RestoreHealth`. As execuções que só verificam (*Audit only* e redes limitadas) nunca as usam.",
+        "O DISM roda com `/English`, `/LogLevel:3` e, no reparo e na limpeza do repositório de componentes, `/NoRestart`. O agente nunca reinicia o dispositivo: quando o reparo deixa um reinício pendente, ele gera o evento 1004.",
+        "O reparo falha em vez de começar quando a unidade do sistema tem menos de 1024 MB livres, a menos que a execução ignore as condições de energia e rede.",
+    ],
+    "WAR_Cleanup": [
+        "O limpador nativo cobre todos os perfis do dispositivo (contas locais, de domínio e do Entra ID, com sessão aberta ou não), as pastas temporárias do Windows e das contas de serviço do sistema e a Lixeira de todas as unidades fixas. Ele roda onde o ciclo rodar, inclusive em um `WinAutoRepair.exe run` no console.",
+        "Os manipuladores da Limpeza de Disco do Windows (`cleanmgr /sagerun:4242`) dos grupos marcados rodam **somente dentro do serviço SYSTEM**. Um `run` no console os ignora (\"Disk Cleanup handlers run only in the SYSTEM service (use 'WinAutoRepair.exe trigger').\") e ainda executa o limpador nativo e a limpeza do repositório de componentes. *Previous Windows installation* e *Old driver packages* não têm limpador nativo; por isso só têm efeito quando o serviço executa o ciclo: pela agenda, por **Run maintenance now** ou por `trigger`.",
+        "A limpeza do repositório de componentes (`DISM /StartComponentCleanup`, mais `/ResetBase` quando habilitado) roda depois do reparo, no máximo a cada 7 dias, nunca com reinício pendente e só em ciclos que incluem limpeza (*Full* ou *Disk cleanup only*, não *Audit only*) enquanto *Windows Update files* ou *Reset base* estiver marcado.",
+    ],
+    "WAR_SelfUpdate": [
+        "Antes de o `msiexec` rodar, o pacote precisa passar por: SHA-256 conferido (de `SHA256SUMS.txt`, de um arquivo `.sha256` ou do manifesto) e/ou assinatura Authenticode válida; `ProductName` (`WinAutoRepair`), `UpgradeCode` e `ProductVersion` do MSI (igual à versão anunciada); e a regra de versão (mais nova que a instalada, ou a versão fixada; nunca um rebaixamento). Sem hash nem assinatura, o pacote é rejeitado com: *no integrity evidence: publish SHA256SUMS.txt (or a .sha256 file) next to the MSI, use a manifest with the SHA-256, or sign the package and set the signer thumbprint.*",
+        "As versões oficiais não têm assinatura Authenticode; com a origem padrão a evidência é o SHA-256 publicado na mesma versão. Para fixar um assinante, assine o MSI com o seu certificado e use uma origem sob seu controle.",
+        "`WinAutoRepair.exe update --check` (baixa e verifica, nunca instala) e `update --now` funcionam mesmo que esta política não esteja habilitada. `update --now` ignora as condições de energia e de rede limitada, mas ainda espera enquanto uma manutenção roda.",
+    ],
+    "WAR_UninstallProtection": [
+        "A verificação roda dentro do MSI como uma ação personalizada adiada executada como SYSTEM (`WinAutoRepair.exe uninstall-check`). Executado manualmente, esse comando exige um prompt elevado e, sem ele, termina com código 5.",
+        "Só uma política *Enabled* com senha não vazia fica ativa. O script de desinstalação do Intune localiza o produto pelo `UpgradeCode` fixo e termina com código 87 quando a senha contém aspas duplas.",
+    ],
+}
+
 
 TXT = {
     "en": {
@@ -168,6 +251,7 @@ TXT = {
         "text": "text, up to %s characters",
         "days_label": "Days (one checkbox per weekday)",
         "days_default": "%s checked",
+        "extra_title": "**Behavior beyond the help text**\n",
         "details": "Full help text (as shown in Intune and Group Policy)",
         "footer": "\n---\n\nSee also: [ARCHITECTURE.md](ARCHITECTURE.md) for how the agent applies these settings, and [SECURITY.md](../SECURITY.md) for the uninstall protection and self-update trust model.\n",
     },
@@ -204,6 +288,7 @@ TXT = {
         "text": "texto, até %s caracteres",
         "days_label": "Days (uma caixa por dia da semana)",
         "days_default": "%s marcado",
+        "extra_title": "**Comportamento além do texto de ajuda**\n",
         "details": "Texto de ajuda completo (em inglês, como aparece no Intune e no Group Policy)",
         "footer": "\n---\n\nVeja também: [ARCHITECTURE.pt-BR.md](ARCHITECTURE.pt-BR.md) para entender como o agente aplica estas configurações e [SECURITY.md](../SECURITY.md#português) para a proteção contra desinstalação e o modelo de confiança da autoatualização.\n",
     },
@@ -329,8 +414,10 @@ def render(lang, admx, adml, policies):
     root_name = s["WAR_Root"]
 
     for p in policies:
-        if p["id"] not in PT_DOC or p["id"] not in EN_PURPOSE:
-            raise SystemExit("Policy %s has no entry in EN_PURPOSE/PT_DOC in tools/New-PolicyReference.py" % p["id"])
+        if p["id"] not in PT_DOC or p["id"] not in EN_PURPOSE or p["id"] not in EXTRA_EN or p["id"] not in EXTRA_PT:
+            raise SystemExit("Policy %s has no entry in EN_PURPOSE/PT_DOC/EXTRA_EN/EXTRA_PT in tools/New-PolicyReference.py" % p["id"])
+        if len(EXTRA_EN[p["id"]]) != len(EXTRA_PT[p["id"]]):
+            raise SystemExit("EXTRA_EN and EXTRA_PT differ in length for policy %s" % p["id"])
         if not p["key"].lower().startswith(ROOT_KEY.lower()):
             raise SystemExit("Policy %s writes outside %s" % (p["id"], ROOT_KEY))
 
@@ -354,11 +441,16 @@ def render(lang, admx, adml, policies):
         out.append(T["id_line"] % (p["id"], display_key(p["key"])[len("HKLM\\"):]))
         if lang == "en":
             out.append(p["explain"].strip().split("\n\n")[0].strip() + "\n")
+            extra = EXTRA_EN[p["id"]]
         else:
             doc = PT_DOC[p["id"]]
             out.append(doc["summary"] + "\n")
             out.extend("- %s" % note for note in doc["notes"])
             out.append("")
+            extra = EXTRA_PT[p["id"]]
+        out.append(T["extra_title"])
+        out.extend("- %s" % note for note in extra)
+        out.append("")
         out.append(T["header"].lstrip("\n"))
         for r in option_rows(p, T):
             out.append("| %s | %s | %s | %s | %s |" % r)

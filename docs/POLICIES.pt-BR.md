@@ -40,6 +40,11 @@ Liga a manutenção agendada do agente WinAutoRepair.
 - **Verbose logging** grava cada linha de saída do DISM/SFC e cada pasta limpa no log. Use só para diagnóstico.
 - O agente nunca reinicia o dispositivo. Quando um reparo precisa de reinício, ele registra o evento 1004 e informa no resumo (`WinAutoRepair-Summary.json`).
 
+**Comportamento além do texto de ajuda**
+
+- `WinAutoRepair.exe trigger` inicia um ciclo no serviço com o Operation mode efetivo mesmo que esta política não esteja habilitada, sob as condições normais de energia e rede. `WinAutoRepair.exe run` em um console se recusa a rodar se esta política não estiver habilitada, a menos que você acrescente `--force`.
+- A manutenção agendada e as demais origens de um ciclo compartilham um único mutex: só um ciclo roda por vez em um dispositivo.
+
 | Opção | Nome do valor | Tipo | Valores permitidos | Padrão |
 |---|---|---|---|---|
 | Estado da política | `Enabled` | REG_DWORD | 1 = Enabled, 0 = Disabled | não definido (Not configured) |
@@ -83,6 +88,11 @@ Define quando a manutenção agendada roda. Só vale enquanto **Enable automatic
 - **Catch-up**: se o dispositivo estava desligado ou suspenso no horário, a manutenção começa 5 minutos depois do próximo boot ou retomada (ocorrências com mais de 30 dias são ignoradas). Sem catch-up, a ocorrência perdida espera a próxima.
 - Alterar a agenda nunca dispara uma execução para uma ocorrência que já passou.
 - Horários são sempre no horário local do dispositivo.
+
+**Comportamento além do texto de ajuda**
+
+- Uma ocorrência está "no horário" por 20 minutos depois do início com atraso aleatório. Depois disso ela é um catch-up, que espera o atraso de 5 minutos depois do boot (e é ignorado quando tem mais de 30 dias ou quando o catch-up está desligado).
+- Uma execução agendada interrompida por reinício, desligamento ou parada do serviço é retomada depois do próximo boot, sob as condições normais de energia e rede.
 
 | Opção | Nome do valor | Tipo | Valores permitidos | Padrão |
 |---|---|---|---|---|
@@ -134,6 +144,12 @@ Inicia uma execução de manutenção nos dispositivos alvo assim que recebem a 
 - **Ignore power and network conditions** executa mesmo na bateria abaixo do mínimo, com Battery Saver, em rede limitada ou com reinício pendente. Use só em incidentes urgentes.
 - Uso típico: atribuir a um grupo de dispositivos afetados, definir um token e conferir `WinAutoRepair-Summary.json` ou a saída da remediação do Intune.
 
+**Comportamento além do texto de ajuda**
+
+- **Ignore power and network conditions** também ignora o adiamento do reparo por reinício pendente, a verificação de 1024 MB livres na unidade do sistema e a regra de somente verificar em redes limitadas.
+- Se uma execução iniciada com essa opção for interrompida (parada do serviço, desligamento, reinício), ela é retomada depois do reinício com o mesmo bypass. Uma execução agendada é retomada sob as condições normais.
+- O token fica registrado no dispositivo assim que a execução começa; por isso uma execução interrompida é retomada sozinha e o mesmo token nunca é iniciado de novo.
+
 | Opção | Nome do valor | Tipo | Valores permitidos | Padrão |
 |---|---|---|---|---|
 | Estado da política | `Enabled` | REG_DWORD | 1 = Enabled, 0 = Disabled | não definido (Not configured) |
@@ -170,6 +186,11 @@ Condições que notebooks e tablets precisam cumprir antes de uma manutenção o
 - **Require AC power** espera o carregador. **Minimum battery charge** espera a carga atingir o valor (0 = sem mínimo). **Pause while Battery Saver is on** espera enquanto a Economia de Bateria do Windows estiver ligada.
 - **Do not download repair files or updates on metered networks**: em rede limitada (celular, hotspot ou rede marcada como limitada), o DISM só verifica (`/ScanHealth`) em vez de baixar conteúdo de reparo, e a autoatualização espera. Uma fonte de reparo local definida em **System repair (DISM and SFC)** continua sendo usada.
 - Uma execução adiada começa sozinha quando a condição deixa de valer (conectar o carregador acorda o serviço na hora). Cada adiamento é registrado uma vez e gera o evento 1003.
+
+**Comportamento além do texto de ajuda**
+
+- Essas condições valem para toda execução (agendada, sob demanda, `WinAutoRepair.exe trigger`, execução retomada), a menos que a execução as ignore: **Run maintenance now** com *Ignore power and network conditions* e `run --force`.
+- Uma autoatualização agendada sempre espera uma rede sem limite de dados e respeita as condições de tomada e bateria, qualquer que seja a caixa de rede limitada. `WinAutoRepair.exe update --now` ignora as duas.
 
 | Opção | Nome do valor | Tipo | Valores permitidos | Padrão |
 |---|---|---|---|---|
@@ -209,6 +230,12 @@ Define de onde o DISM obtém os arquivos necessários para reparar o repositóri
 - *Disabled* ou *Not configured*: o DISM baixa o conteúdo de reparo do Windows Update (ou do WSUS / da origem definida pela política do Windows "Specify settings for optional component installation and component repair").
 - **Repair source**: imagem montada ou compartilhada da mesma build e edição do Windows, por exemplo `WIM:\\servidor\compartilhamento\install.wim:3`, `ESD:\\servidor\compartilhamento\install.esd:6` ou `\\servidor\compartilhamento\mount\Windows`. Separe várias origens com ponto e vírgula.
 - **Use only the repair source** acrescenta `/LimitAccess`: o DISM nunca contata o Windows Update. Use em redes sem acesso à internet.
+
+**Comportamento além do texto de ajuda**
+
+- A origem de reparo e *Use only the repair source* valem somente para `DISM /RestoreHealth`. As execuções que só verificam (*Audit only* e redes limitadas) nunca as usam.
+- O DISM roda com `/English`, `/LogLevel:3` e, no reparo e na limpeza do repositório de componentes, `/NoRestart`. O agente nunca reinicia o dispositivo: quando o reparo deixa um reinício pendente, ele gera o evento 1004.
+- O reparo falha em vez de começar quando a unidade do sistema tem menos de 1024 MB livres, a menos que a execução ignore as condições de energia e rede.
 
 | Opção | Nome do valor | Tipo | Valores permitidos | Padrão |
 |---|---|---|---|---|
@@ -254,6 +281,12 @@ Define o que a limpeza de disco remove. Ela limpa **todos os perfis de usuário*
 - **Previous Windows installation** remove `Windows.old` e restos de atualização; depois disso não é mais possível voltar à versão anterior do Windows. **Old driver packages** remove versões antigas de drivers do driver store. **Reset base** acrescenta `/ResetBase` à limpeza do repositório de componentes: libera mais espaço, mas as atualizações instaladas não podem mais ser desinstaladas.
 - **Keep temporary, cache and log files newer than N days**: arquivos temporários, de cache e de log mais novos que este número de dias são preservados (0 = qualquer idade). Caches de miniaturas e ícones são recriados pelo Windows e sempre são limpos.
 - A limpeza do repositório de componentes (`DISM /StartComponentCleanup`) roda no máximo a cada 7 dias, depois do reparo, e nunca com reinício pendente.
+
+**Comportamento além do texto de ajuda**
+
+- O limpador nativo cobre todos os perfis do dispositivo (contas locais, de domínio e do Entra ID, com sessão aberta ou não), as pastas temporárias do Windows e das contas de serviço do sistema e a Lixeira de todas as unidades fixas. Ele roda onde o ciclo rodar, inclusive em um `WinAutoRepair.exe run` no console.
+- Os manipuladores da Limpeza de Disco do Windows (`cleanmgr /sagerun:4242`) dos grupos marcados rodam **somente dentro do serviço SYSTEM**. Um `run` no console os ignora ("Disk Cleanup handlers run only in the SYSTEM service (use 'WinAutoRepair.exe trigger').") e ainda executa o limpador nativo e a limpeza do repositório de componentes. *Previous Windows installation* e *Old driver packages* não têm limpador nativo; por isso só têm efeito quando o serviço executa o ciclo: pela agenda, por **Run maintenance now** ou por `trigger`.
+- A limpeza do repositório de componentes (`DISM /StartComponentCleanup`, mais `/ResetBase` quando habilitado) roda depois do reparo, no máximo a cada 7 dias, nunca com reinício pendente e só em ciclos que incluem limpeza (*Full* ou *Disk cleanup only*, não *Audit only*) enquanto *Windows Update files* ou *Reset base* estiver marcado.
 
 | Opção | Nome do valor | Tipo | Valores permitidos | Padrão |
 |---|---|---|---|---|
@@ -305,8 +338,14 @@ Mantém o próprio agente atualizado: o serviço baixa o novo `WinAutoRepair.msi
 - **Source** (vazio = versões oficiais no GitHub): `owner/repositório` ou `https://github.com/owner/repositório` (última versão de um repositório, por exemplo um fork); `https://servidor/caminho/WinAutoRepair-update.json` ou `.../WinAutoRepair.msi` (seu servidor web, somente HTTPS); `\\servidor\compartilhamento\WinAutoRepair` ou `D:\Pacotes` (compartilhamento ou pasta local com o MSI e o `SHA256SUMS.txt`). Usa o proxy configurado no dispositivo.
 - **Pin to version** instala exatamente essa versão e permanece nela (vazio = a mais recente estável).
 - **Signer certificate thumbprint**: quando definido, só é instalado um MSI com assinatura Authenticode válida desse certificado.
-- Todo pacote é verificado antes da instalação: hash SHA-256 da versão, `UpgradeCode` do MSI e versão mais nova que a instalada (ou igual à versão fixada). A atualização espera enquanto a manutenção roda, respeita **Power and network conditions** e é confirmada após o serviço reiniciar (eventos 1030 a 1034). Instalar uma versão mais antiga nunca é permitido.
+- Todo pacote é verificado antes da instalação: hash SHA-256 da versão, `ProductName` e `UpgradeCode` do MSI e versão mais nova que a instalada (ou igual à versão fixada). A atualização espera enquanto a manutenção roda, respeita **Power and network conditions** e é confirmada após o serviço reiniciar (eventos 1030 a 1034). Instalar uma versão mais antiga nunca é permitido.
 - A agenda de autoatualização usa os mesmos campos de **Maintenance schedule**, com padrões próprios (semanal, terça-feira às 12:00, atraso aleatório de até 120 minutos, catch-up ligado).
+
+**Comportamento além do texto de ajuda**
+
+- Antes de o `msiexec` rodar, o pacote precisa passar por: SHA-256 conferido (de `SHA256SUMS.txt`, de um arquivo `.sha256` ou do manifesto) e/ou assinatura Authenticode válida; `ProductName` (`WinAutoRepair`), `UpgradeCode` e `ProductVersion` do MSI (igual à versão anunciada); e a regra de versão (mais nova que a instalada, ou a versão fixada; nunca um rebaixamento). Sem hash nem assinatura, o pacote é rejeitado com: *no integrity evidence: publish SHA256SUMS.txt (or a .sha256 file) next to the MSI, use a manifest with the SHA-256, or sign the package and set the signer thumbprint.*
+- As versões oficiais não têm assinatura Authenticode; com a origem padrão a evidência é o SHA-256 publicado na mesma versão. Para fixar um assinante, assine o MSI com o seu certificado e use uma origem sob seu controle.
+- `WinAutoRepair.exe update --check` (baixa e verifica, nunca instala) e `update --now` funcionam mesmo que esta política não esteja habilitada. `update --now` ignora as condições de energia e de rede limitada, mas ainda espera enquanto uma manutenção roda.
 
 | Opção | Nome do valor | Tipo | Valores permitidos | Padrão |
 |---|---|---|---|---|
@@ -358,6 +397,11 @@ Bloqueia a remoção do agente WinAutoRepair sem a senha de desinstalação.
 - *Disabled* ou *Not configured*: o agente pode ser desinstalado normalmente. Outra forma de desinstalar em massa é desabilitar esta política para o grupo, esperar a aplicação e então desinstalar.
 - **Password**: a senha em si ou o hash SHA-256 no formato `sha256:<64 caracteres hexadecimais>`, para que a senha em texto simples nunca fique armazenada nos dispositivos. O parâmetro `-Password` do script e a propriedade `UNINSTALL_PASSWORD` sempre recebem a senha em texto simples. Não use aspas duplas na senha.
 - O serviço restringe esta chave de registro a SYSTEM (controle total) e Administrators (somente leitura). Isso protege contra usuários e remoções acidentais; **não** é uma barreira de segurança contra administradores locais.
+
+**Comportamento além do texto de ajuda**
+
+- A verificação roda dentro do MSI como uma ação personalizada adiada executada como SYSTEM (`WinAutoRepair.exe uninstall-check`). Executado manualmente, esse comando exige um prompt elevado e, sem ele, termina com código 5.
+- Só uma política *Enabled* com senha não vazia fica ativa. O script de desinstalação do Intune localiza o produto pelo `UpgradeCode` fixo e termina com código 87 quando a senha contém aspas duplas.
 
 | Opção | Nome do valor | Tipo | Valores permitidos | Padrão |
 |---|---|---|---|---|

@@ -6,9 +6,9 @@
 
 | Version | Supported |
 |---|---|
-| 3.0.x | ✅ Security fixes (Windows 11, version 24H2 or later) |
-| 2.x (2.1.x, 2.0.x) | ❌ Not supported. Upgrade to 3.0; 2.x policy values are not read by 3.0 and must be configured again (see the [changelog](CHANGELOG.md#300---2026-12-11)). |
-| < 2.0 (PowerShell edition) | ❌ |
+| 3.0.x | Supported: security fixes (Windows 11, version 24H2 or later) |
+| 2.x (2.1.x, 2.0.x) | Not supported. Upgrade to 3.0; 2.x policy values are not read by 3.0 and must be configured again (see the [changelog](CHANGELOG.md#300---2026-12-12)). |
+| < 2.0 (PowerShell edition) | Not supported |
 
 ## Reporting a vulnerability
 
@@ -25,8 +25,8 @@ WinAutoRepair runs as **`NT AUTHORITY\SYSTEM`**. Everything that can change what
 | Configuration | Read only from `HKLM\SOFTWARE\Policies\WinAutoRepair`, which only administrators and the management channel (Intune Policy CSP, Group Policy) can write. Values are range-checked against a single schema; out-of-range numbers are clamped and malformed values fall back to the defaults. |
 | Commands | Fixed binaries from `%SystemRoot%\System32`: `dism.exe`, `sfc.exe`, `cleanmgr.exe`, `msiexec.exe` (self-update) and `taskkill.exe` (fallback to end a process tree). Started with `UseShellExecute=false`, so policy strings (repair source, update source) are arguments, never shell input. No PowerShell runs in the agent. |
 | Child processes | Run hidden, at below-normal priority, inside a Job Object: the whole tree is killed on timeout, service stop or if the agent dies. |
-| Disk cleanup | Only fixed, well-known cache, temp, dump and Recycle Bin locations. Never follows symbolic links or junctions, skips files in use and files newer than the minimum age, and never touches cookies, passwords, bookmarks, history or extensions. |
-| CLI | `trigger`, `run` and `update` require an elevated administrator or SYSTEM; `trigger` and `update --now` only signal the service through the Service Control Manager. `policy` and `status` never print the uninstall password. |
+| Disk cleanup | Only fixed, well-known cache, temp, dump and Recycle Bin locations. Never follows symbolic links or junctions, skips files in use and files newer than the minimum age, and never touches cookies, passwords, bookmarks, history or extensions. `cleanmgr` runs only inside the SYSTEM service; from a console it is skipped. |
+| CLI | `trigger`, `run`, `update` and `uninstall-check` require an elevated administrator or SYSTEM (exit code 5 otherwise); `trigger` and `update --now` only signal the service through the Service Control Manager, with no network port. `policy` and `status` never print the uninstall password. |
 | Install folder | `C:\Program Files\WinAutoRepair` (inherits the Program Files ACLs). |
 | Agent state | `HKLM\SOFTWARE\WinAutoRepair`, written by the service. |
 | Self-update | See [Self-update integrity](#self-update-integrity). |
@@ -44,8 +44,9 @@ WinAutoRepair runs as **`NT AUTHORITY\SYSTEM`**. Everything that can change what
 4. `UNINSTALL_PASSWORD` is a hidden, secure MSI property and the custom action target is hidden, so the password is not written to the MSI log. The agent never logs it.
 5. **Upgrades and self-updates are never blocked** (`UPGRADINGPRODUCTCODE`).
 6. **Hardened registry key.** While the policy is enabled, the service restricts `HKLM\SOFTWARE\Policies\WinAutoRepair\UninstallProtection` to **SYSTEM (full control) and Administrators (read only)**, with inheritance removed. Users cannot read the value and administrators cannot change it without first taking ownership. Intune and Group Policy run as SYSTEM and keep working.
+7. **`uninstall-check` refuses to run unelevated.** Because the key is unreadable for anyone but SYSTEM and Administrators, an unelevated run would see "not configured" and answer "allowed". It prints an error and exits with **5** instead, so it cannot be used to probe or to obtain a false "allowed". Exit codes: 0 allowed, 1 blocked, 5 not elevated.
 
-**Intune Win32 app.** Use `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Uninstall-WinAutoRepair.ps1 -Password "..."`. The script finds the product by its fixed `UpgradeCode` (the product code changes with every version) and passes the password as `UNINSTALL_PASSWORD`. The password must not contain double quotes. A mass uninstall without a password is possible by setting the policy to *Disabled* for the group, waiting for it to apply, and uninstalling.
+**Intune Win32 app.** Use `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Uninstall-WinAutoRepair.ps1 -Password "..."`. The script finds the product by its fixed `UpgradeCode` (the product code changes with every version) and passes the password as `UNINSTALL_PASSWORD`. The password must not contain double quotes (the script exits with 87 if it does). A mass uninstall without a password is possible by setting the policy to *Disabled* for the group, waiting for it to apply, and uninstalling.
 
 **What it defends against**
 
@@ -74,12 +75,13 @@ The update source is a **code-execution boundary**: the service runs as SYSTEM a
 | Signer pinning | With a **Signer certificate thumbprint** set, a valid Authenticode signature is mandatory and its certificate must match the thumbprint. |
 | Package identity | The MSI `ProductName` and `UpgradeCode` must be this product's, and the `ProductVersion` must equal the version announced by the feed. |
 | Version rules | Only a version **newer** than the installed one, or exactly the **pinned** version, is installed. **Downgrades are never installed** (version check plus the MSI `MajorUpgrade` rule). |
-| Conditions | Waits while a maintenance cycle runs, honors *Power and network conditions* and defers on metered networks. |
+| Conditions | A scheduled update waits while a maintenance cycle runs, honors *Power and network conditions* and always defers on metered networks. `update --now` (an administrator request) skips the power and metered-network conditions but still waits for a running cycle. |
 | Failure handling | Rejections (hash, signature, identity) raise event **1034** and are not retried until the next window. Transient errors retry every 60 minutes, up to 3 attempts, then event **1033**. A version that fails twice is skipped until a newer one exists. An install without confirmation after 45 minutes is declared failed. |
 
 Limits to keep in mind:
 
 - A SHA-256 that comes from the **same source** as the MSI detects corruption and mismatches, but **not a compromised source** that publishes a malicious MSI together with its hash. For that, sign the MSI with your own code-signing certificate and set the signer thumbprint.
+- The **official releases are not Authenticode-signed** (the release workflow has no signing step). With the default source the evidence is the SHA-256 published in the same GitHub release, protected by HTTPS and by who can publish to the repository. A signer thumbprint can only be pinned to a package you sign yourself.
 - Authenticode is checked with `WinVerifyTrust` **without revocation checks** (so it also works offline); the certificate chain must still be trusted.
 - The default source is the official GitHub repository. In regulated environments use a source you control.
 - The source is stored in clear text in the registry and is shown by `policy` and `status`: do not put credentials in it.
@@ -106,7 +108,7 @@ A linha **3.0.x** (Windows 11 24H2 ou posterior) recebe correções de seguranç
 
 ### Modelo de segurança
 
-O WinAutoRepair roda como **`NT AUTHORITY\SYSTEM`**. A configuração vem apenas de `HKLM\SOFTWARE\Policies\WinAutoRepair` (gravável só por administradores e pelo canal de gerenciamento: Intune e GPO), com valores validados por faixa. Os comandos executados são binários fixos do `System32` (`dism.exe`, `sfc.exe`, `cleanmgr.exe`, `msiexec.exe` e, como alternativa para encerrar uma árvore de processos, `taskkill.exe`), iniciados sem shell, dentro de um Job Object que encerra toda a árvore em caso de limite de tempo, parada do serviço ou queda do agente. A limpeza só atua em locais conhecidos de cache, temporários, dumps e Lixeira, nunca segue links simbólicos ou junctions e não toca em cookies, senhas, favoritos, histórico e extensões. A CLI exige administrador elevado para `trigger`, `run` e `update`; `policy` e `status` nunca mostram a senha de desinstalação.
+O WinAutoRepair roda como **`NT AUTHORITY\SYSTEM`**. A configuração vem apenas de `HKLM\SOFTWARE\Policies\WinAutoRepair` (gravável só por administradores e pelo canal de gerenciamento: Intune e GPO), com valores validados por faixa. Os comandos executados são binários fixos do `System32` (`dism.exe`, `sfc.exe`, `cleanmgr.exe`, `msiexec.exe` e, como alternativa para encerrar uma árvore de processos, `taskkill.exe`), iniciados sem shell, dentro de um Job Object que encerra toda a árvore em caso de limite de tempo, parada do serviço ou queda do agente. A limpeza só atua em locais conhecidos de cache, temporários, dumps e Lixeira, nunca segue links simbólicos ou junctions e não toca em cookies, senhas, favoritos, histórico e extensões; o `cleanmgr` só roda dentro do serviço SYSTEM (em um console ele é ignorado). A CLI exige administrador elevado para `trigger`, `run`, `update` e `uninstall-check` (código de saída 5 sem elevação) e não abre nenhuma porta de rede; `policy` e `status` nunca mostram a senha de desinstalação.
 
 ### Proteção contra desinstalação
 
@@ -120,8 +122,9 @@ O WinAutoRepair roda como **`NT AUTHORITY\SYSTEM`**. A configuração vem apenas
 4. `UNINSTALL_PASSWORD` é uma propriedade oculta e segura do MSI e o destino da ação personalizada é oculto, então a senha não vai para o log do MSI. O agente nunca a registra.
 5. **Atualizações e autoatualizações nunca são bloqueadas** (`UPGRADINGPRODUCTCODE`).
 6. **Chave de registro protegida.** Com a política habilitada, o serviço restringe `HKLM\SOFTWARE\Policies\WinAutoRepair\UninstallProtection` a **SYSTEM (controle total) e Administrators (somente leitura)**, sem herança. Usuários não leem o valor e administradores não o alteram sem antes assumir a propriedade da chave. Intune e Group Policy rodam como SYSTEM e continuam funcionando.
+7. **`uninstall-check` se recusa a rodar sem elevação.** Como a chave só é legível por SYSTEM e Administrators, uma execução sem elevação enxergaria "não configurado" e responderia "permitido". Em vez disso o comando mostra um erro e termina com **5**, então não serve para sondar nem para obter um "permitido" falso. Códigos de saída: 0 permitido, 1 bloqueado, 5 sem elevação.
 
-**App Win32 do Intune.** Use `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Uninstall-WinAutoRepair.ps1 -Password "..."`. O script localiza o produto pelo `UpgradeCode` fixo (o código do produto muda a cada versão) e repassa a senha como `UNINSTALL_PASSWORD`. A senha não pode conter aspas duplas. É possível desinstalar em massa sem senha colocando a política em *Disabled* para o grupo, aguardando a aplicação e desinstalando.
+**App Win32 do Intune.** Use `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Uninstall-WinAutoRepair.ps1 -Password "..."`. O script localiza o produto pelo `UpgradeCode` fixo (o código do produto muda a cada versão) e repassa a senha como `UNINSTALL_PASSWORD`. A senha não pode conter aspas duplas (o script termina com código 87 se contiver). É possível desinstalar em massa sem senha colocando a política em *Disabled* para o grupo, aguardando a aplicação e desinstalando.
 
 **Contra o que protege**
 
@@ -147,10 +150,10 @@ A origem da atualização é uma **fronteira de execução de código**: o servi
 - **Evidência de integridade obrigatória:** **SHA-256** (`SHA256SUMS.txt`, arquivo `.sha256` ou campo `sha256` do manifesto JSON) e/ou assinatura **Authenticode** válida. Sem evidência, o pacote é rejeitado.
 - **Fixação do assinante:** com **Signer certificate thumbprint** definido, a assinatura Authenticode é obrigatória e o certificado precisa coincidir com a impressão digital.
 - **Identidade e versão:** o `ProductName` e o `UpgradeCode` do MSI precisam ser os deste produto, a `ProductVersion` precisa ser a anunciada pela origem e só se instala versão **mais nova** ou exatamente a **fixada**. **Rebaixamento nunca é instalado.**
-- **Condições:** espera enquanto a manutenção roda, respeita *Power and network conditions* e adia em rede limitada.
+- **Condições:** uma atualização agendada espera enquanto a manutenção roda, respeita *Power and network conditions* e sempre adia em rede limitada. `update --now` (pedido de um administrador) ignora as condições de energia e de rede limitada, mas ainda espera um ciclo em andamento.
 - **Falhas:** rejeições geram o evento **1034** e não repetem até a próxima janela; erros transitórios repetem a cada 60 minutos, até 3 tentativas, e então geram o evento **1033**; uma versão que falha duas vezes é ignorada até sair uma mais nova; uma instalação sem confirmação em 45 minutos é dada como falha.
 
-Limites: um SHA-256 vindo da **mesma origem** do MSI detecta corrupção e divergência, mas **não uma origem comprometida** que publique um MSI malicioso junto com o hash; para isso, assine o MSI com o seu certificado e defina a impressão digital do assinante. A assinatura é verificada com `WinVerifyTrust` **sem consulta de revogação** (funciona offline); a cadeia ainda precisa ser confiável. A origem padrão é o repositório oficial no GitHub; em ambientes regulados use uma origem sob seu controle. A origem fica em texto claro no registro e aparece em `policy`/`status`: não coloque credenciais nela.
+Limites: um SHA-256 vindo da **mesma origem** do MSI detecta corrupção e divergência, mas **não uma origem comprometida** que publique um MSI malicioso junto com o hash; para isso, assine o MSI com o seu certificado e defina a impressão digital do assinante. A assinatura é verificada com `WinVerifyTrust` **sem consulta de revogação** (funciona offline); a cadeia ainda precisa ser confiável. As **versões oficiais não têm assinatura Authenticode** (o workflow de release não tem etapa de assinatura): com a origem padrão a evidência é o SHA-256 publicado na mesma versão do GitHub, protegido pelo HTTPS e por quem pode publicar no repositório; a impressão digital do assinante só pode ser fixada em um pacote que você mesmo assina. A origem padrão é o repositório oficial no GitHub; em ambientes regulados use uma origem sob seu controle. A origem fica em texto claro no registro e aparece em `policy`/`status`: não coloque credenciais nela.
 
 ### Recomendações
 

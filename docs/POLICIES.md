@@ -33,6 +33,11 @@ Only the en-US ADML is shipped, so Intune and Group Policy show the English name
 
 Turns on scheduled maintenance by the WinAutoRepair agent.
 
+**Behavior beyond the help text**
+
+- `WinAutoRepair.exe trigger` starts a cycle in the service with the effective Operation mode even when this policy is not enabled, under the normal power and network conditions. `WinAutoRepair.exe run` in a console refuses to run unless this policy is enabled or you add `--force`.
+- Scheduled maintenance and the other sources of a cycle share one mutex: only one cycle runs at a time on a device.
+
 | Option | Value name | Type | Allowed values | Default |
 |---|---|---|---|---|
 | Policy state | `Enabled` | REG_DWORD | 1 = Enabled, 0 = Disabled | not set (Not configured) |
@@ -69,6 +74,11 @@ The agent never restarts the device. When a repair needs a restart it raises eve
 *ID:* `WAR_Schedule` &nbsp;·&nbsp; *Key:* `HKLM\SOFTWARE\Policies\WinAutoRepair\Schedule`
 
 When scheduled maintenance runs. Used only while "Enable automatic maintenance" is enabled.
+
+**Behavior beyond the help text**
+
+- An occurrence counts as on time for 20 minutes after its randomized start. Later than that it is a catch-up, which waits for the 5 minute post-boot delay (and is skipped when it is more than 30 days old or when catch-up is off).
+- A scheduled run that is interrupted by a restart, shutdown or service stop resumes after the next boot under the normal power and network conditions.
 
 | Option | Value name | Type | Allowed values | Default |
 |---|---|---|---|---|
@@ -115,6 +125,12 @@ Changing the schedule never starts a run for an occurrence that is already in th
 
 Starts one maintenance run on the targeted devices as soon as they receive the policy, without waiting for the schedule. It works even when "Enable automatic maintenance" is not enabled.
 
+**Behavior beyond the help text**
+
+- **Ignore power and network conditions** also skips the pending-restart deferral of the repair, the 1024 MB free-space check of the system drive and the scan-only rule for metered networks.
+- If a run started with that option is interrupted (service stop, shutdown, restart), it resumes after the restart with the same bypass. A scheduled run resumes under the normal conditions.
+- The token is remembered on the device as soon as its run starts, so an interrupted run resumes by itself and the same token is never started again.
+
 | Option | Value name | Type | Allowed values | Default |
 |---|---|---|---|---|
 | Policy state | `Enabled` | REG_DWORD | 1 = Enabled, 0 = Disabled | not set (Not configured) |
@@ -146,6 +162,11 @@ Typical use: assign to a group of affected devices, set a token, and check WinAu
 *ID:* `WAR_Safeguards` &nbsp;·&nbsp; *Key:* `HKLM\SOFTWARE\Policies\WinAutoRepair\Safeguards`
 
 Conditions a laptop or tablet must meet before maintenance or a self-update starts. Desktops without a battery always run.
+
+**Behavior beyond the help text**
+
+- These conditions apply to every run (scheduled, on demand, `WinAutoRepair.exe trigger`, a resumed run) unless the run bypasses them: **Run maintenance now** with *Ignore power and network conditions*, and `run --force`.
+- A scheduled self-update always waits for an unmetered network and honors the AC and battery conditions, whatever the metered-network checkbox says. `WinAutoRepair.exe update --now` skips both.
 
 | Option | Value name | Type | Allowed values | Default |
 |---|---|---|---|---|
@@ -179,6 +200,12 @@ A deferred run starts automatically when the condition clears (plugging in the c
 *ID:* `WAR_Repair` &nbsp;·&nbsp; *Key:* `HKLM\SOFTWARE\Policies\WinAutoRepair\Repair`
 
 Where DISM gets the files it needs to repair the Windows component store.
+
+**Behavior beyond the help text**
+
+- The repair source and *Use only the repair source* apply to `DISM /RestoreHealth` only. The scan-only runs (*Audit only* and metered networks) never use them.
+- DISM runs with `/English`, `/LogLevel:3` and, for the repair and the component store cleanup, `/NoRestart`. The agent never restarts the device: when the repair leaves a restart pending it raises event 1004.
+- The repair fails instead of starting when the system drive has less than 1024 MB free, unless the run bypasses the power and network conditions.
 
 | Option | Value name | Type | Allowed values | Default |
 |---|---|---|---|---|
@@ -217,6 +244,12 @@ Use only the repair source: adds /LimitAccess so DISM never contacts Windows Upd
 *ID:* `WAR_Cleanup` &nbsp;·&nbsp; *Key:* `HKLM\SOFTWARE\Policies\WinAutoRepair\Cleanup`
 
 What disk cleanup removes. It cleans every user profile on the device, not only the profile of the account running it, and never follows symbolic links or junctions. Files in use are skipped.
+
+**Behavior beyond the help text**
+
+- The native cleaner covers every profile on the device (local, domain and Entra ID accounts, signed in or not), the Windows and system-service temp folders and the Recycle Bin of every fixed drive. It runs wherever the cycle runs, including a console `WinAutoRepair.exe run`.
+- The Windows Disk Cleanup handlers (`cleanmgr /sagerun:4242`) of the checked groups run **only inside the SYSTEM service**. A console `run` skips them ("Disk Cleanup handlers run only in the SYSTEM service (use 'WinAutoRepair.exe trigger').") and still runs the native cleaner and the component store cleanup. *Previous Windows installation* and *Old driver packages* have no native cleaner, so they take effect only when the service runs the cycle: the schedule, **Run maintenance now** or `trigger`.
+- Component store cleanup (`DISM /StartComponentCleanup`, plus `/ResetBase` when enabled) runs after the repair, at most every 7 days, never with a restart pending, and only in cycles that include cleanup (*Full* or *Disk cleanup only*, not *Audit only*) while *Windows Update files* or *Reset base* is checked.
 
 | Option | Value name | Type | Allowed values | Default |
 |---|---|---|---|---|
@@ -264,6 +297,12 @@ Minimum file age: temporary, cache and log files newer than this number of days 
 
 Keeps the agent itself up to date: the service downloads the new WinAutoRepair.msi, verifies it, and installs it silently on its own schedule.
 
+**Behavior beyond the help text**
+
+- Before `msiexec` runs the package must pass: a matching SHA-256 (from `SHA256SUMS.txt`, a `.sha256` file or the manifest) and/or a valid Authenticode signature; the MSI `ProductName` (`WinAutoRepair`), `UpgradeCode` and `ProductVersion` (equal to the announced version); and the version rule (newer than installed, or the pinned version; never a downgrade). With neither a hash nor a signature the package is rejected with: *no integrity evidence: publish SHA256SUMS.txt (or a .sha256 file) next to the MSI, use a manifest with the SHA-256, or sign the package and set the signer thumbprint.*
+- The official releases are not Authenticode-signed, so with the default source the evidence is the SHA-256 published in the same release. To pin a signer, sign the MSI with your own certificate and use a source you control.
+- `WinAutoRepair.exe update --check` (download and verify, never install) and `update --now` work even when this policy is not enabled. `update --now` skips the power and metered-network conditions but still waits while a maintenance cycle runs.
+
 | Option | Value name | Type | Allowed values | Default |
 |---|---|---|---|---|
 | Policy state | `Enabled` | REG_DWORD | 1 = Enabled, 0 = Disabled | not set (Not configured) |
@@ -309,6 +348,11 @@ Every package is checked before installation: SHA-256 hash from the release, Pro
 *ID:* `WAR_UninstallProtection` &nbsp;·&nbsp; *Key:* `HKLM\SOFTWARE\Policies\WinAutoRepair\UninstallProtection`
 
 Blocks removal of the WinAutoRepair agent unless the uninstall password is supplied.
+
+**Behavior beyond the help text**
+
+- The check runs inside the MSI as a deferred SYSTEM custom action (`WinAutoRepair.exe uninstall-check`). Started by hand, that command needs an elevated prompt and exits with 5 otherwise.
+- Only an *Enabled* policy with a non-empty password is active. The Intune uninstall script finds the product by its fixed `UpgradeCode` and exits with 87 when the password contains a double quote.
 
 | Option | Value name | Type | Allowed values | Default |
 |---|---|---|---|---|
