@@ -382,6 +382,16 @@ namespace WinAutoRepair.Core
                 return step;
             }
 
+            // cleanmgr is built for an interactive user: outside the SYSTEM service (an administrator console run)
+            // it can wait forever on a hidden window. The native cleaner already covered every profile.
+            if (WindowsSystemInspector.IsWindows && !WindowsSystemInspector.IsRunningAsSystem())
+            {
+                step.Status = "Skipped";
+                step.Detail = "Disk Cleanup handlers run only in the SYSTEM service (use 'WinAutoRepair.exe trigger').";
+                _log.Write("Cleanmgr", step.Detail);
+                return step;
+            }
+
             var wanted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (CleanupGroup g in policy.Cleanup.EnabledGroups())
                 foreach (string h in WarConstants.CleanmgrHandlers[g])

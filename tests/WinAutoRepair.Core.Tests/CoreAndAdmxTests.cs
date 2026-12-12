@@ -405,6 +405,54 @@ namespace WinAutoRepair.Core.Tests
         }
 
         [Fact]
+        public void Orchestrator_Resumes_A_Forced_Run_Still_Forced()
+        {
+            string tmpLogs = Path.Combine(Path.GetTempPath(), "war-test-force-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var state = new InMemoryStateStore();
+                var inspector = new FakeSystemInspector();
+                var tools = new FakeToolExecutor();
+                var logger = new CmTraceLogger(echoConsole: false, logDirectory: tmpLogs);
+                logger.Configure(verbose: false);
+                var policy = new EffectivePolicy();
+                policy.Agent.Enabled = true;
+                var orch = new MaintenanceOrchestrator(state, inspector, tools, logger, useGlobalMutex: false);
+
+                // A forced repair records the flag with its checkpoint
+                int seen = -1;
+                tools.OnDism = (op, _) => { seen = state.GetInt("ActiveBypassSafeguards", -1); return new StepExecutionResult { DisplayName = "DISM " + op, Status = "Success" }; };
+                orch.ExecuteCycle(policy, new PendingCyclePlan { Reason = "OnDemand", EffectiveMode = AgentOperationMode.RepairOnly, BypassSafeguards = true }, CancellationToken.None);
+                Assert.Equal(1, seen);
+                Assert.Equal(-1, state.GetInt("ActiveBypassSafeguards", -1)); // cleared with the checkpoint
+
+                // Interrupted mid-DISM: the resume keeps the bypass, so a leftover pending restart does not defer it
+                state.SetString("RunState", "Interrupted");
+                state.SetInt("ActiveMode", (int)AgentOperationMode.RepairOnly);
+                state.SetInt("ActiveBypassSafeguards", 1);
+                inspector.BootTimeUtc = inspector.UtcNow.AddHours(-2);
+                inspector.PendingReboot.Add("CBS");
+                PendingCyclePlan resume = orch.SyncPolicyAndEvaluate(policy);
+                Assert.Equal("Resume", resume.Reason);
+                Assert.True(resume.BypassSafeguards);
+                tools.Calls.Clear();
+                tools.OnDism = null;
+                orch.ExecuteCycle(policy, resume, CancellationToken.None);
+                Assert.Equal(new[] { "DISM:RestoreHealth", "SFC:ScanNow" }, tools.Calls);
+
+                // A scheduled run interrupted the same way is not forced
+                state.SetString("RunState", "Interrupted");
+                state.SetInt("ActiveMode", (int)AgentOperationMode.RepairOnly);
+                state.SetInt("ActiveBypassSafeguards", 0);
+                Assert.False(orch.SyncPolicyAndEvaluate(policy).BypassSafeguards);
+            }
+            finally
+            {
+                try { Directory.Delete(tmpLogs, true); } catch { }
+            }
+        }
+
+        [Fact]
         public void Orchestrator_AntiLoop_SfcSecondPass_Modes_Metered_And_PendingReboot()
         {
             string tmpLogs = Path.Combine(Path.GetTempPath(), "war-test2-" + Guid.NewGuid().ToString("N"));

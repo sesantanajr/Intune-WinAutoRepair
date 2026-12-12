@@ -165,6 +165,7 @@ namespace WinAutoRepair.Core
                         EffectiveMode = savedMode,
                         ScheduledOccurrenceUtc = _state.GetUtcDate("ActiveOccurrenceUtc"),
                         IsResume = true,
+                        BypassSafeguards = _state.GetInt("ActiveBypassSafeguards", 0) == 1,
                         ResumeAttemptNumber = attempts + 1
                     };
                 }
@@ -347,6 +348,7 @@ namespace WinAutoRepair.Core
             _state.SetString("ActiveBootId", _inspector.CurrentBootId);
             _state.SetString("ActiveReason", plan.Reason);
             _state.SetInt("ActiveMode", (int)plan.EffectiveMode);
+            _state.SetInt("ActiveBypassSafeguards", plan.BypassSafeguards ? 1 : 0); // an interrupted forced run resumes forced
             if (plan.ScheduledOccurrenceUtc.HasValue)
                 _state.SetUtcDate("ActiveOccurrenceUtc", plan.ScheduledOccurrenceUtc.Value);
 

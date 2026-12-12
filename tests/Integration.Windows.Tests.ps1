@@ -365,6 +365,7 @@ Describe 'Real repair with DISM and SFC, interrupted and resumed' {
         Get-St 'RunState' | Should -Be 'Interrupted'
         Get-St 'LastRunEndUtc' | Should -Be $prevEnd
         Get-LogText | Should -Match "Shutdown or restart during 'DISM_RestoreHealth'"
+        Write-Host "    CBS RebootPending after the stop: $(Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending')"
     }
 
     It 'Resumes after the service restarts and really repairs Windows' {
@@ -391,12 +392,18 @@ Describe 'One cycle at a time' {
         Wait-Condition -TimeoutSeconds 60 -Predicate { (Get-St 'RunState') -eq 'Running' } | Should -BeTrue
         & $ExePath trigger | Out-Null
         $LASTEXITCODE | Should -Be 0
-        $console.WaitForExit(1800000) | Should -BeTrue
+        $console.WaitForExit(1800000) | Should -BeTrue -Because 'a console run must finish on its own'
         $console.ExitCode | Should -Be 0
 
         Wait-Condition -TimeoutSeconds 1200 -Predicate { (Get-St 'LastRunReason') -eq 'ServiceTrigger' -and (Get-St 'RunState') -eq 'Idle' } | Should -BeTrue
         Get-LogText | Should -Match 'A maintenance cycle is running in another process'
         Get-St 'PendingServiceTrigger' | Should -BeNullOrEmpty
+        Get-LogText | Should -Match 'Disk Cleanup handlers run only in the SYSTEM service'
+    }
+
+    AfterAll {
+        # Never let a stuck console run hold the cycle for the following blocks
+        if ($console -and -not $console.HasExited) { Stop-Process -Id $console.Id -Force -ErrorAction SilentlyContinue }
     }
 }
 
@@ -492,6 +499,7 @@ New-ItemProperty -Path `$k -Name Password -Value '$hash' -PropertyType String -F
         Test-Path (Join-Path $env:ProgramData 'WinAutoRepair') | Should -BeFalse
         (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Temporary Files').StateFlags4242 | Should -BeNullOrEmpty
         Test-Path $LogFile | Should -BeTrue -Because 'the Intune logs folder is kept'
-        Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'WinAutoRepair'; Id = 1023 } -MaxEvents 1 | Should -Not -BeNullOrEmpty
+        # The event source is unregistered by the uninstall: query by XPath, which does not resolve the provider
+        Get-WinEvent -LogName Application -FilterXPath "*[System[Provider[@Name='WinAutoRepair'] and EventID=1023]]" -MaxEvents 1 | Should -Not -BeNullOrEmpty
     }
 }

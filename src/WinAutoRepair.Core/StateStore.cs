@@ -63,6 +63,7 @@ namespace WinAutoRepair.Core
             store.DeleteValue("CurrentStep");
             store.DeleteValue("ActiveOccurrenceUtc");
             store.DeleteValue("ActiveBootId");
+            store.DeleteValue("ActiveBypassSafeguards");
         }
     }
 

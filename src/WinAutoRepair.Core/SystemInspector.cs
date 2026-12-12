@@ -69,7 +69,7 @@ namespace WinAutoRepair.Core
         [DllImport("kernel32.dll")]
         private static extern ulong GetTickCount64();
 
-        private static bool IsWindows => RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        internal static bool IsWindows => RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
 
         public string MachineName => Environment.MachineName;
         public DateTime UtcNow => DateTime.UtcNow;
@@ -181,6 +181,14 @@ namespace WinAutoRepair.Core
             }
             catch { }
             return reasons;
+        }
+
+        /// <summary>True when this process runs as LocalSystem (the service), false in an administrator console.</summary>
+        public static bool IsRunningAsSystem()
+        {
+            if (!IsWindows) return false;
+            try { using (var id = System.Security.Principal.WindowsIdentity.GetCurrent()) return id.IsSystem; }
+            catch { return false; }
         }
 
         public bool IsInteractiveUserSignedIn()
