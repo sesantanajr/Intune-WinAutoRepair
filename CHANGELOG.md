@@ -3,6 +3,55 @@
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 *Português: o resumo em português de cada versão está logo abaixo da versão em inglês.*
 
+## [3.0.0] - 2026-12-11
+
+### Breaking
+- **Windows 11, version 24H2 (build 26100) or later, 64-bit only.** The MSI has a launch condition on the build number (verified in CI on Windows Server 2022, build 20348: installation fails with 1603) and the ADMX `supportedOn` text says the same. Windows 10 and earlier Windows 11 releases stay on 2.1.x, which is no longer maintained.
+- **The ADMX was rewritten: 8 policies in one flat category** (revision 3.0) replace the 16 policies in 8 categories of 2.x. Policy and registry value names changed, so **2.x policy values are ignored** and the settings must be configured again. Intune cannot replace an imported ADMX in place: remove the profiles that use the old template, delete it, import the 3.0 files and recreate the profile.
+- **English-only ADML.** `ADMX/pt-BR/WinAutoRepair.adml` was removed (Intune imports only en-US anyway); policy and option names are English in Intune and in Group Policy.
+- **Removed options became fixed engine defaults** (`EngineDefaults`) or were folded into the new policies:
+  - maintenance window, the restart policy (the agent now **never restarts the device**; it raises event 1004 instead), the *Resilience* settings (catch-up stays in *Maintenance schedule*; resume attempts = 3, post-boot delay = 5 min, catch-up age = 30 days), repair strategy and the separate DISM, SFC and WinSxS cleanup policies (timeouts DISM 150 min, SFC 120 min, `cleanmgr` 60 min, component cleanup 120 min, cycle limit 480 min, at least 1 GB free on the system drive, below-normal priority, component cleanup at most every 7 days);
+  - logging options (the folder is always the Intune Management Extension logs folder; 5 MB per file with 4 archives; the Event Log is always written);
+  - the 28 `cleanmgr` handler toggles and the profile-cleanup policy, replaced by 8 cleanup groups in **Disk cleanup**;
+  - self-update: mode (the agent always downloads and installs; `update --check` only validates), source type (now detected from the source), channel (pre-release), expected SHA-256, *require signature* (a signer thumbprint now implies a mandatory signature), proxy URL (the machine proxy is used) and the safeguard switches (power and metered-network conditions always apply). The self-update schedule is now part of the **Agent self-update** policy instead of a separate policy.
+- Console output, log text, the status report and the summary are English (2.x used Portuguese). `WinAutoRepair-Summary.json` has `schemaVersion` `3.0`.
+
+### Added
+- **Native multi-profile disk cleaner.** Runs as SYSTEM over every profile in the registry `ProfileList` (local, domain and Entra ID accounts) and cleans temp folders, Edge/Chrome/Brave/Firefox caches (`Cache`, `Code Cache`, GPU and shader caches), the new Teams WebView cache, `INetCache`, per-user crash dumps, Windows Error Reporting queues, minidumps, `MEMORY.DMP`, live kernel reports, persisted CBS logs, thumbnail and icon caches, DirectX, NVIDIA, AMD and Intel shader caches, the Windows Update download cache (only when servicing is idle and no restart is pending) and the Recycle Bin of every fixed drive **by deletion date** (`$I` metadata). It skips files in use, files newer than the minimum age (by the newer of creation and last write time), and never follows symbolic links or junctions. *Audit only* measures without deleting. The Disk Cleanup (`cleanmgr /sagerun:4242`) handlers of the enabled groups still run afterwards.
+- **Disk cleanup groups** (policy 6): temporary files, browser caches, Windows Update files and component store cleanup, error reports and logs, system caches, Recycle Bin (with a minimum age in days) and the opt-in *Previous Windows installation*, *Old driver packages* and *Reset base*, plus the minimum file age.
+- **Verified repair flow:** `DISM /RestoreHealth` (with repair source and `/LimitAccess`), `SFC /scannow`, a second SFC pass when the first repaired files or could not repair everything, and component store cleanup afterwards. The repair is deferred while a restart is pending and runs after the next boot; on a metered network without a local source DISM only scans; less than 1 GB free on the system drive stops the repair with a clear failure.
+- **Job Object for DISM, SFC and `cleanmgr`:** hidden, below-normal priority for every descendant (including `DismHost.exe`), and the whole tree is killed on timeout, service stop or if the agent dies. A cycle interrupted by a restart, shutdown or service stop resumes from its step checkpoints (maximum 3 attempts).
+- **Uninstall protection** (policy 8). With the policy enabled and a password set, the MSI runs `WinAutoRepair.exe uninstall-check` as a deferred SYSTEM custom action before anything is removed; a missing or wrong password fails the uninstall with 1603 and rolls it back. The policy value is either the password or `sha256:<hex>`; upgrades and self-updates are never blocked. The service restricts `HKLM\SOFTWARE\Policies\WinAutoRepair\UninstallProtection` to SYSTEM (full control) and Administrators (read). `UNINSTALL_PASSWORD` is a hidden, secure MSI property and does not appear in the MSI log; `Intune/Win32App/Uninstall-WinAutoRepair.ps1` takes `-Password`.
+- **New events:** `1004` (a restart is required; the agent never restarts the device), `1022` (uninstall blocked), `1023` (uninstall authorized).
+- **Self-update:** the source type is detected automatically (GitHub `owner/repo`, HTTPS URL to `.msi` or `.json`, or UNC path or folder) and a **signer thumbprint** pins the Authenticode certificate.
+- `tools/Build-Release.ps1 -Version x.y.z` to build a newer test package (used by CI for the 3.0.0 to 3.0.1 self-update test).
+- CI end-to-end tests on a real Windows build 26100 as SYSTEM (cleanup across a second profile with protected items, audit mode, a corrupted protected file repaired by SFC after the service is stopped in the middle of DISM, single-cycle mutex, self-update with a tampered package rejected first, uninstall protection) and a negative install test on build 20348. The xUnit suite has 25 tests.
+- Documentation: README in English and Portuguese rewritten for 3.0 with Intune screenshots, 3.0 architecture, SECURITY threat model for uninstall protection and self-update, and a policy reference generated from the ADMX/ADML (`tools/New-PolicyReference.py`, with `--check` for CI).
+
+### Changed
+- **Operation modes:** *Full* (cleanup, then repair), *Repair only*, *Disk cleanup only* and *Audit only* (`DISM /ScanHealth`, `SFC /verifyonly` and a cleanup estimate; nothing is changed). They apply to scheduled runs and to **Run maintenance now**.
+- **Cycle order:** native cleanup, `cleanmgr` handlers, DISM, SFC (and second pass), component store cleanup.
+- **SFC results** are read first from the language-neutral `[SR]` lines of `CBS.log`; the console text (English and Portuguese) is only a fallback.
+- **Self-update** keeps its own schedule (default weekly on Tuesday at 12:00 with a random delay of up to 120 minutes) but always waits during maintenance and honors **Power and network conditions**. Candidate packages must have the product `UpgradeCode`, a `ProductVersion` equal to the announced version, and be newer than the installed version (or equal to the pin).
+- `Detect-WinAutoRepair.ps1` requires version 3.0.0.0 or later; the Remediations and Custom compliance scripts describe 3.0.
+- ADMX/ADML revision **3.0**, `supportedOn` *Windows 11, version 24H2 or later, with the WinAutoRepair 3.0 agent installed*.
+- CI and release workflows run on `windows-2025` (build 26100).
+
+### Fixed
+- **Disk cleanup did not clean user profiles.** The default cleanup ran `cleanmgr /sagerun` as SYSTEM, which only sees the SYSTEM profile, so user temp folders, browser caches, crash dumps and the users' Recycle Bins stayed on disk (2.x had a separate opt-in profile cleanup limited to temp folders, the Recycle Bin and the update cache). The native cleaner now covers every profile by default.
+
+### Security
+- Uninstall protection: tamper resistance against users and accidental removal (see [SECURITY.md](SECURITY.md) for the threat model and its limits: it is not a boundary against local administrators).
+- The uninstall password never appears in the MSI log (hidden property, hidden custom action target), `WinAutoRepair.exe policy` or `status`; the policy value may be stored as a SHA-256 hash and is compared in constant time.
+- Self-update packages are downloaded to a folder restricted to SYSTEM and Administrators and installed only after SHA-256 and/or Authenticode verification, an `UpgradeCode` match and a version check; downgrades are never installed; HTTPS-only transport, including after redirects.
+
+### Resumo em português (3.0.0)
+- **Quebra de compatibilidade:** somente **Windows 11 24H2 (build 26100) ou posterior, 64 bits**. O MSI recusa builds mais antigos (verificado no CI com o Windows Server 2022, build 20348).
+- **ADMX reescrito: 8 políticas em uma categoria**, ADML somente em inglês (o ADML pt-BR foi removido). **Os valores de política da 2.x são ignorados**: configure novamente. No Intune, remova os perfis que usam o modelo antigo, exclua o modelo e importe os arquivos da 3.0. Opções removidas viraram padrões fixos do mecanismo; o agente **nunca reinicia o dispositivo** (evento 1004 avisa quando um reinício é necessário).
+- **Novo:** limpador nativo de **todos os perfis de usuário** (temporários, caches de navegadores, crash dumps, WER, miniaturas, shaders, Lixeira pela data de exclusão), reparo verificado (DISM, SFC e segunda passada, adiado com reinício pendente, retomada por checkpoints, árvore de processos em Job Object) e **proteção contra desinstalação** por senha ou `sha256:<hex>` (erro 1603 sem a senha; eventos 1022/1023; o script do Intune aceita `-Password`).
+- **Correção:** a limpeza de disco não limpava os perfis dos usuários porque o `cleanmgr` roda como SYSTEM e só enxerga o perfil do SYSTEM.
+- **Segurança, testes e documentação:** modelo de ameaças da proteção contra desinstalação e da autoatualização no `SECURITY.md`; CI de ponta a ponta como SYSTEM em Windows build 26100 (limpeza real, reparo real do SFC, autoatualização 3.0.0 para 3.0.1, desinstalação protegida); README, arquitetura e referência de políticas atualizados.
+
 ## [2.1.0] - 2026-12-11
 
 ### Fixed
@@ -18,7 +67,7 @@ All notable changes to this project are documented here. The format follows [Kee
   - Sources: **GitHub Releases** (official repository or any `owner/repo`, stable or pre-release channel, optional version pin), **HTTPS URL** (direct `.msi` or JSON manifest) and **file share / UNC / local folder**.
   - Release lookup reads the `WinAutoRepair-update.json` release asset first (no GitHub API rate limit) and falls back to the REST API.
   - Integrity: SHA-256 from the policy, the manifest, `SHA256SUMS.txt` or `<file>.sha256`, and/or a valid Authenticode signature (`WinVerifyTrust`), with optional *Require signature* and signer-thumbprint pinning. Packages without integrity evidence are rejected.
-  - Package checks: MSI `UpgradeCode` must match the product, `ProductVersion` must be newer than the installed version (or equal the pinned version), size limit 100 MB, HTTPS only (also after redirects).
+  - Package checks: MSI `ProductName` and `UpgradeCode` must match the product, `ProductVersion` must be newer than the installed version (or equal the pinned version), size limit 100 MB, HTTPS only (also after redirects).
   - Download to `%ProgramData%\WinAutoRepair\Updates` (ACL: SYSTEM and Administrators only) and silent `msiexec /i /qn /norestart` with a verbose log; the new version confirms the result after restart.
   - Independent schedule (`SelfUpdate\Schedule`, default weekly on Tuesday 12:00 + up to 120 min jitter), safeguards and metered-network deferral, catch-up of missed windows, never runs during a maintenance cycle.
   - Failure handling: retry with backoff for transient errors, `1618` (another installation in progress) retried after 30 minutes, a version that fails twice is skipped until a newer one is published, 45-minute install watchdog.

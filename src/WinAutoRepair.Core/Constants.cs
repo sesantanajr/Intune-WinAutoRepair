@@ -21,6 +21,7 @@ namespace WinAutoRepair.Core
         /// <summary>Product version (Major.Minor.Patch), from the assembly file version set by Directory.Build.props.</summary>
         public static readonly string Version = ReadProductVersion();
         public const string ServiceName = "WinAutoRepair";
+        public const string ProductName = "WinAutoRepair"; // MSI ProductName, checked by the self-update
         public const string ServiceDisplayName = "WinAutoRepair Maintenance Agent";
         public const string ProductUrl = "https://github.com/sesantanajr/Intune-WinAutoRepair";
 

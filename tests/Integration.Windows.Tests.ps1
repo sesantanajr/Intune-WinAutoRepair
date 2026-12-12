@@ -1,4 +1,4 @@
-﻿#requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.3.0' }
+﻿#requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.5.0'; MaximumVersion = '5.99.99' }
 <#
     End-to-end tests of WinAutoRepair 3.0 on a real Windows machine (GitHub Actions windows-2025, build 26100,
     the same servicing base as Windows 11 24H2). Everything that matters runs in the SYSTEM context:
@@ -158,14 +158,14 @@ Describe 'MSI package and installation' {
 
     It 'Blocks Windows builds older than 26100 and protects the uninstall with a hidden SYSTEM custom action' {
         $installer = New-Object -ComObject WindowsInstaller.Installer
-        $db = $installer.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $installer, @($MsiPath, 0))
+        $db = $installer.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $installer, [object[]]@([string]$MsiPath, [int]0))
         $read = {
-            param($sql)
-            $view = $db.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $db, @($sql))
+            param([string]$sql)
+            $view = $db.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $db, [object[]]@([string]$sql))
             $null = $view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, @())
             $rows = @()
             while ($rec = $view.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $view, @())) {
-                $rows += $rec.GetType().InvokeMember('StringData', 'GetProperty', $null, $rec, @(1)) + '|' + $rec.GetType().InvokeMember('StringData', 'GetProperty', $null, $rec, @(2))
+                $rows += $rec.GetType().InvokeMember('StringData', 'GetProperty', $null, $rec, [object[]]@([int]1)) + '|' + $rec.GetType().InvokeMember('StringData', 'GetProperty', $null, $rec, [object[]]@([int]2))
             }
             $rows
         }

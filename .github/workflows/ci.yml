@@ -81,16 +81,18 @@ jobs:
             Install-PackageProvider -Name NuGet -Force -Scope CurrentUser | Out-Null
           }
           Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
-          Install-Module Pester -MinimumVersion 5.5.0 -Scope CurrentUser -Force -SkipPublisherCheck
+          Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
 
       - name: MSI, cleanup, real DISM/SFC repair, self-update and uninstall protection
         shell: powershell
         run: |
-          Import-Module Pester -MinimumVersion 5.5.0
+          Import-Module Pester -RequiredVersion 5.7.1
           $c = New-PesterConfiguration
           $c.Run.Path = 'tests/Integration.Windows.Tests.ps1'
           $c.Run.Exit = $true
           $c.Output.Verbosity = 'Detailed'
+          $c.TestDrive.Enabled = $false
+          $c.TestRegistry.Enabled = $false
           $c.TestResult.Enabled = $true
           $c.TestResult.OutputPath = "$env:RUNNER_TEMP\war-logs\pester.xml"
           $null = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\war-logs" -Force

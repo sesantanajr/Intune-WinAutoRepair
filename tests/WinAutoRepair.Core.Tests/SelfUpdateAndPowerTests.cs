@@ -372,6 +372,13 @@ namespace WinAutoRepair.Core.Tests
             Assert.Contains("UpgradeCode", r2.Detail);
             Assert.Empty(foreign.Installer.Launched);
 
+            var renamed = new Rig(Path.Combine(_work, "b2"));
+            renamed.Verifier.Info.ProductName = "Other Product";
+            SelfUpdateResult r2b = renamed.Manager().Run(renamed.Policy, new SelfUpdatePlan { Manual = true }, false, CancellationToken.None);
+            Assert.Equal("Failed", r2b.Outcome);
+            Assert.Contains("ProductName", r2b.Detail);
+            Assert.Empty(renamed.Installer.Launched);
+
             var noEvidence = new Rig(Path.Combine(_work, "c"), publishSums: false);
             SelfUpdateResult r3 = noEvidence.Manager().Run(noEvidence.Policy, new SelfUpdatePlan { Manual = true }, false, CancellationToken.None);
             Assert.Equal("Failed", r3.Outcome);

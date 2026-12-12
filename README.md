@@ -1,10 +1,7 @@
 <p align="center">
-  <img src="docs/images/cover.png" alt="Intune-WinAutoRepair - 64-bit MSI installer, SYSTEM service and ADMX/ADML policies for SFC, DISM and Disk Cleanup" width="100%">
-</p>
-
-<p align="center">
   <a href="https://github.com/sesantanajr/Intune-WinAutoRepair/actions/workflows/ci.yml"><img src="https://github.com/sesantanajr/Intune-WinAutoRepair/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/sesantanajr/Intune-WinAutoRepair/releases/latest"><img src="https://img.shields.io/github/v/release/sesantanajr/Intune-WinAutoRepair?label=release&logo=windows" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/Windows%2011-24H2%2B%20(build%2026100)-0078D4?logo=windows11" alt="Windows 11 24H2 or later">
   <img src="https://img.shields.io/badge/installer-MSI%20x64%20%2B%20.intunewin-0078D4?logo=windows" alt="MSI installer">
   <img src="https://img.shields.io/badge/runs%20as-NT%20AUTHORITY%5CSYSTEM-00A4EF" alt="SYSTEM service">
   <img src="https://img.shields.io/badge/managed%20by-Intune%20%26%20GPO%20(ADMX)-0078D4" alt="Intune and GPO">
@@ -12,109 +9,57 @@
 </p>
 
 <p align="center">
-  <b>English</b> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="https://github.com/sesantanajr/Intune-WinAutoRepair/wiki">Wiki</a> · <a href="docs/POLICIES.md">Policy reference</a> · <a href="CHANGELOG.md">Changelog</a>
+  <b>English</b> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="https://github.com/sesantanajr/Intune-WinAutoRepair/wiki">Wiki</a> · <a href="docs/POLICIES.md">Policy reference</a> · <a href="docs/ARCHITECTURE.md">Architecture</a> · <a href="SECURITY.md">Security</a> · <a href="CHANGELOG.md">Changelog</a>
 </p>
 
 # Intune-WinAutoRepair
 
-**Self-healing Windows endpoints, managed like any other Intune or Group Policy setting.**
+**Self-healing Windows 11 endpoints, managed like any other Intune or Group Policy setting.**
 
-Intune-WinAutoRepair is a native Windows service (`WinAutoRepair.exe`, running as `NT AUTHORITY\SYSTEM`) delivered as a 64-bit Windows Installer package (`WinAutoRepair.msi`) and configured entirely through **ADMX/ADML administrative templates** in **Microsoft Intune** or **Active Directory Group Policy**.
+WinAutoRepair is a native Windows service (`WinAutoRepair.exe`, running as `NT AUTHORITY\SYSTEM`) delivered as a 64-bit Windows Installer package (`WinAutoRepair.msi`) and configured entirely through **ADMX administrative templates** in **Microsoft Intune** or **Active Directory Group Policy**.
 
-On the schedule you define, it runs **DISM**, **SFC** and a **silent Disk Cleanup (`cleanmgr`)** in Session 0 — no windows, no prompts, no PowerShell execution-policy dependencies — writes **CMTrace logs and a JSON summary to the Intune Management Extension logs folder**, and **resumes exactly where it stopped** if the device was off, asleep or restarted in the middle of a cycle. Starting with **v2.1** it can also **keep itself up to date** on its own schedule.
+On the schedule you define it frees disk space in **every user profile**, then repairs the component store and system files with **DISM** and **SFC**, silently in Session 0. It writes CMTrace logs and a JSON summary to the Intune Management Extension logs folder, resumes a cycle that a restart interrupted, never restarts the device on its own, and can protect itself against uninstallation and keep itself up to date.
 
----
+<p align="center"><img src="docs/images/intune/15-settings-enabled.png" alt="The eight WinAutoRepair settings in an Intune Imported Administrative templates profile" width="100%"></p>
 
 ## Contents
 
-- [What's new in 2.1](#whats-new-in-21)
-- [Highlights](#highlights)
-- [How it works](#how-it-works)
+- [What's new in 3.0](#whats-new-in-30)
 - [Requirements](#requirements)
 - [Quick start with Microsoft Intune](#quick-start-with-microsoft-intune)
-- [Deploying with Group Policy](#deploying-with-group-policy)
-- [Policy catalog](#policy-catalog)
-- [Power behavior](#power-behavior)
-- [Scheduling](#scheduling)
+- [The eight policies](#the-eight-policies)
+- [Disk cleanup](#disk-cleanup)
+- [System repair](#system-repair)
+- [Uninstall protection](#uninstall-protection)
 - [Agent self-update](#agent-self-update)
-- [Resilience and checkpoints](#resilience-and-checkpoints)
-- [Logs, events and monitoring](#logs-events-and-monitoring)
+- [Logs and events](#logs-and-events)
 - [Command line](#command-line)
-- [Screenshots](#screenshots)
+- [Group Policy](#group-policy)
+- [How it is tested](#how-it-is-tested)
 - [Building from source](#building-from-source)
-- [Troubleshooting](#troubleshooting)
 - [Documentation](#documentation)
-- [License](#license)
 
 ---
 
-## What's new in 2.1
+## What's new in 3.0
 
-| Area | Change |
-|---|---|
-| ⚡ **Power** | **No longer requires AC power by default.** When the *Safeguards* policy is not configured (or disabled), maintenance runs on battery as well and waits only while the charge is **below 20%**. *Require AC power* is still available, plus a new *Pause while Battery Saver is on* option. |
-| 🔄 **Agent self-update** | New policy category **08 - Agent Self-Update**: the service checks, downloads, validates (SHA-256 and/or Authenticode, UpgradeCode, ProductVersion) and installs newer `WinAutoRepair.msi` versions **on its own schedule** — by time, weekdays, weekly, biweekly, monthly or every N hours — from **GitHub Releases**, an **HTTPS URL / JSON manifest** or a **file share**. |
-| 🗓️ **Scheduling** | New **Every N hours** frequency (1–168 h). *Monthly (fixed day)* is now exact (day 30 runs on the 30th; shorter months use their last day). `status` shows the **real** next run including the device's jitter. |
-| 📶 **Metered networks** | Detection now uses the Windows connection cost (metered Wi-Fi/Ethernet, phone hotspot, cellular, roaming, over data limit) — the same signal used by Windows Update — instead of only cellular adapters. |
-| 📦 **MSI** | Delayed automatic start (as documented), `.NET Framework 4.8` and 64-bit Windows launch conditions, version single-sourced from `Directory.Build.props`, Windows-1252 codepage, `INSTALL_LOCAL_ADMX` remembered across upgrades, IME logs folder never removed, update-manifest asset published with every release. |
-| 🧾 **Logs** | Deferral messages no longer repeat for every 1% of battery change. New events **1030–1034** for self-update. |
+- **Windows 11, version 24H2 (build 26100) or later, 64-bit only.** The MSI refuses older builds; Windows 10 and Windows Server 2022 and earlier are not supported.
+- **Disk cleanup that really cleans.** In 2.x the default cleanup was `cleanmgr`, which runs as SYSTEM and therefore only sees the SYSTEM profile (a separate, opt-in profile cleanup covered just temp folders, the Recycle Bin and the update cache). In 3.0 a native cleaner is the core of the **Disk cleanup** policy: it walks **every user profile** (temp files, Edge/Chrome/Brave/Firefox caches, crash dumps, Windows Error Reporting, thumbnail and shader caches, Recycle Bin by deletion date) and still drives the Disk Cleanup handlers of the enabled groups.
+- **Verified repair.** `DISM /RestoreHealth`, `SFC /scannow` and a second SFC pass when needed, deferred while a restart is pending, with the component store cleaned afterwards. Tools run hidden in a Job Object: stopping the service ends the whole process tree, and the cycle resumes from its checkpoints.
+- **Uninstall protection.** A password (or its SHA-256 hash) delivered by policy is required to uninstall the agent, including from an Intune Win32 app.
+- **Eight policies instead of sixteen**, in one flat category, English only. The 2.x options that were never worth tuning became fixed engine defaults.
+- **CI proves it end to end** on a real Windows build 26100 as SYSTEM: real cleanup, a corrupted system file repaired by SFC after the service was stopped mid-DISM, self-update and uninstall protection.
 
-Full details: **[CHANGELOG.md](CHANGELOG.md)** · Upgrade notes: **[Wiki › Upgrading from 2.0](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Upgrading-from-2.0)**.
-
----
-
-## Highlights
-
-- 🛠️ **Integrity repair** — `DISM /Online /Cleanup-Image` (`RestoreHealth`, `Smart`, `ScanHealth`, `CheckHealth`) with optional `/Source` + `/LimitAccess` for WSUS/offline environments, `sfc /scannow` or `/verifyonly` with language-independent `CBS.log` parsing and automatic escalation (SFC fails → DISM RestoreHealth → second SFC pass), optional WinSxS `StartComponentCleanup` (with `/ResetBase`), and an **Audit-only** mode for pilot rings.
-- 🧹 **Silent Disk Cleanup** — every one of the **28 “Clean up system files” categories**, selectable per policy (`cleanmgr /sagerun:4242` in Session 0), with exact freed-bytes measurement, plus optional multi-user cleanup of `%TEMP%`, Recycle Bin, `C:\Windows\Temp` and the Windows Update download cache.
-- 🗓️ **Flexible scheduling** — daily, weekly (any weekdays), biweekly, monthly on a fixed day, monthly on the Nth weekday (e.g. *3rd Wednesday*, after Patch Tuesday) and every N hours, with deterministic per-device jitter and an optional maintenance window.
-- 🔁 **Resilience** — runs missed windows at the next boot/wake, saves a **step-level checkpoint journal** on shutdown and resumes only the unfinished step, with an anti-loop limit.
-- 🛡️ **Safeguards** — battery threshold or AC requirement, Battery Saver, metered networks, minimum free space, pending-restart deferral, CPU priority and a global timeout.
-- 🔄 **Self-update** — scheduled, verified, transactional MSI upgrades without re-uploading the app (v2.1+).
-- ⚡ **Real-time policy** — `RegNotifyChangeKeyValue` applies Intune/GPO changes and on-demand run tokens in under a second.
-- 📄 **Intune-native logs** — CMTrace log, DISM/SFC logs and a JSON summary in `C:\ProgramData\Microsoft\IntuneManagementExtension\Logs` (included in *Collect diagnostics*), plus Windows Event Log entries.
-- 🧩 **Zero dependencies** — C# on .NET Framework 4.8 (in-box on Windows 10 1903+/11), no PowerShell at runtime, works under AppLocker/WDAC script restrictions.
-
----
-
-## How it works
-
-```mermaid
-flowchart LR
-    subgraph Admin["Microsoft Intune / Group Policy"]
-        ADMX["WinAutoRepair.admx / .adml<br/>configuration profile"]
-        PKG["WinAutoRepair.msi<br/>(or .intunewin)"]
-    end
-
-    subgraph Device["Windows 10 / 11 / Server — Session 0 (SYSTEM)"]
-        POL[("HKLM\\SOFTWARE\\Policies\\WinAutoRepair")]
-        SVC["WinAutoRepair service<br/>WinAutoRepair.exe (x64)"]
-        STATE[("HKLM\\SOFTWARE\\WinAutoRepair<br/>state + checkpoint journal")]
-        RUN["Cleanmgr · DISM · SFC<br/>(Below Normal priority)"]
-        LOGS["IME\\Logs\\WinAutoRepair*.log<br/>Summary.json · Event Log"]
-        UPD["Self-update<br/>GitHub · HTTPS · UNC"]
-    end
-
-    PKG -->|installs| SVC
-    ADMX -->|writes| POL
-    POL ==>|RegNotifyChangeKeyValue| SVC
-    SVC <--> STATE
-    SVC --> RUN --> LOGS
-    SVC -.->|scheduled, verified msiexec| UPD
-```
-
-Architecture, state machine and MSI internals: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
-
----
+> **Upgrading from 2.x:** the ADMX was rewritten. **2.x policy values are ignored** and the settings must be configured again with the new templates. Intune cannot replace an imported ADMX in place: remove the profiles that use the old template, delete it, then import the 3.0 files. See the [Upgrading page in the wiki](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Upgrading-from-2.0) and the [changelog](CHANGELOG.md#300---2026-12-11).
 
 ## Requirements
 
 | Item | Requirement |
 |---|---|
-| Operating system | Windows 10 / 11 (x64) or Windows Server 2016 – 2025 |
-| Runtime | .NET Framework 4.8 or later (in-box on Windows 10 1903+, Windows 11 and Server 2022+; the MSI checks it) |
+| Operating system | Windows 11, version 24H2 (build 26100) or later, 64-bit. The MSI checks the build number, not the edition (CI runs on Windows Server 2025, which is also build 26100). |
+| Runtime | .NET Framework 4.8 or later (in-box on Windows 11; the MSI checks it) |
 | Management | Microsoft Intune (*Imported Administrative templates*) or Active Directory Group Policy |
-| Rights | Installs per-machine; the service runs as `LocalSystem` |
+| Rights | Installs per machine; the service runs as `LocalSystem` with delayed automatic start and automatic restart on failure |
 
 ---
 
@@ -122,222 +67,194 @@ Architecture, state machine and MSI internals: **[docs/ARCHITECTURE.md](docs/ARC
 
 Download the latest **[release](https://github.com/sesantanajr/Intune-WinAutoRepair/releases/latest)**: `WinAutoRepair.intunewin`, `WinAutoRepair.msi`, `WinAutoRepair-ADMX.zip`, `WinAutoRepair-IntuneScripts.zip`, `WinAutoRepair-update.json` and `SHA256SUMS.txt`.
 
-**1. Deploy the agent** — *Apps › Windows › Add › Windows app (Win32)* with `WinAutoRepair.intunewin`:
+**1. Import the templates.** *Devices › Configuration › Import ADMX*: upload `ADMX/WinAutoRepair.admx` together with `ADMX/en-US/WinAutoRepair.adml` (both are in `WinAutoRepair-ADMX.zip`). Wait for the status *Available*.
+
+<p align="center"><img src="docs/images/intune/01-import-admx.png" alt="WinAutoRepair.admx 3.0 imported and available in Intune" width="80%"></p>
+
+**2. Create the configuration profile.** *Create › New policy › Windows 10 and later › Templates › Imported Administrative templates* (Intune uses that platform name for Windows 11 too). Under **Computer Configuration › WinAutoRepair** enable at least:
+
+| Setting | Suggested baseline |
+|---|---|
+| **Enable automatic maintenance** | Enabled, Operation mode *Full* |
+| **Maintenance schedule** | Enabled, Weekly, Wednesday 02:00, random delay 30 min, catch-up on (these are also the defaults) |
+| **Disk cleanup** | Enabled with the defaults, or Not configured |
+| **Agent self-update** | Optional. Enabled with an empty source follows the official GitHub releases |
+| **Uninstall protection** | Optional. Enabled with a `sha256:<hex>` value (see below) |
+
+Everything you leave *Not configured* uses the built-in defaults described in the [policy reference](docs/POLICIES.md). Assign the profile to **device** groups.
+
+<p align="center"><img src="docs/images/intune/03-settings-list.png" alt="The WinAutoRepair category with its eight settings" width="80%"></p>
+
+**3. Deploy the agent as a Win32 app** with `WinAutoRepair.intunewin`:
 
 | Setting | Value |
 |---|---|
 | Install command | `msiexec /i "WinAutoRepair.msi" /qn /norestart` |
-| Uninstall command | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Uninstall-WinAutoRepair.ps1` (included in the `.intunewin`; removes the product by UpgradeCode, so it keeps working after self-updates) |
+| Uninstall command | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Uninstall-WinAutoRepair.ps1 -Password "<uninstall password>"` (script included in the `.intunewin`; drop `-Password` when uninstall protection is off) |
 | Install behavior | System |
-| Detection rule | **Custom script** `Intune/Win32App/Detect-WinAutoRepair.ps1` (version ≥ baseline) — recommended, required if you enable self-update. MSI product-code detection also works when you do **not** use self-update. |
+| Requirements | Operating system architecture: 64-bit (the MSI itself refuses builds older than 26100) |
+| Detection rule | **Custom script** `Intune/Win32App/Detect-WinAutoRepair.ps1` (from `WinAutoRepair-IntuneScripts.zip`), run as 64-bit, no signature check. It accepts any version at or above the baseline, so it keeps working after a self-update. |
 | Assignment | Required, device groups |
 
-> A line-of-business (LOB) MSI upload also works (`/qn /norestart`), but LOB apps detect by product code — do not combine them with self-update. See **[Deploy with Intune](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Deploy-with-Intune)**.
+> Do not use MSI product-code detection together with self-update: every version has a new product code. The Intune uninstall script removes the product through the fixed `UpgradeCode`, so it also keeps working after self-updates.
 
-**2. Import the templates** — *Devices › Configuration › Import ADMX*: `ADMX/WinAutoRepair.admx` + `ADMX/en-US/WinAutoRepair.adml` (Intune accepts only the en-US ADML).
+**4. Monitor (optional).** *Remediations* with `Intune/Remediation/*.ps1` and *Custom compliance* with `Intune/Compliance/*` surface the last result, failures and stale devices in the portal.
 
-**3. Create the profile** — *Create › New policy › Windows 10 and later › Templates › Imported Administrative templates*, open **Computer Configuration › WinAutoRepair (SFC, DISM and Disk Cleanup)**. A good production baseline:
-
-| Category | Setting |
-|---|---|
-| 01 - Agent and Activation | **Enable WinAutoRepair automatic maintenance agent** = Enabled, *Full Maintenance + Configured Cleanups* |
-| 02 - Schedule | **Maintenance schedule** = Enabled, Weekly, Wednesday 02:00, jitter 30 min |
-| 03 - Resilience | Enabled, catch-up + resume + checkpoints (defaults) |
-| 04 - Safeguards | Not configured (runs on battery ≥ 20%) — or Enabled with *Require AC power* for strict laptop policies |
-| 05 - Repair | Cleanup → DISM → SFC · DISM `RestoreHealth` (or `Smart`) · SFC `/scannow` |
-| 06 - Cleanup | **Disk Cleanup (cleanmgr)** = Enabled (default categories) |
-| 07 - Logs | Not configured (IME logs folder, CMTrace, JSON, Event Log) |
-| 08 - Self-Update | **Agent self-update** = Enabled, GitHub Releases, stable · **Self-update schedule** = Weekly, Tuesday 12:00, jitter 120 min |
-
-**4. (Optional) Monitor** — *Remediations* with `Intune/Remediation/*.ps1` and *Custom compliance* with `Intune/Compliance/*`. Step-by-step: **[Wiki › Deploy with Intune](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Deploy-with-Intune)**.
+Step by step with screenshots: **[Wiki › Deploy with Intune](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Deploy-with-Intune)**.
 
 ---
 
-## Deploying with Group Policy
+## The eight policies
 
-1. Copy `ADMX/WinAutoRepair.admx` to the Central Store (`\\<domain>\SYSVOL\<domain>\Policies\PolicyDefinitions`) and the `en-US` / `pt-BR` ADML files to their language folders.
-2. Assign `WinAutoRepair.msi` with *Computer Configuration › Policies › Software Settings › Software installation* (**Assigned**), or deploy it with your software distribution tool (`msiexec /i WinAutoRepair.msi /qn /norestart`).
-3. Configure **Computer Configuration › Policies › Administrative Templates › WinAutoRepair (SFC, DISM and Disk Cleanup)**.
+All policies live in one category, **Computer Configuration › Administrative Templates › WinAutoRepair**, and write to `HKLM\SOFTWARE\Policies\WinAutoRepair`. The agent reads them live (within seconds, no restart). *Disabled* and *Not configured* behave the same: built-in defaults apply, which for policies 1, 3, 7 and 8 means the feature is off.
 
-For stand-alone machines, `msiexec /i WinAutoRepair.msi /qn INSTALL_LOCAL_ADMX=1` also copies the templates into `C:\Windows\PolicyDefinitions` (remembered on upgrades). Details: **[Wiki › Deploy with Group Policy](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Deploy-with-Group-Policy)**.
+| # | Policy | Purpose | Key defaults |
+|---|---|---|---|
+| 1 | **Enable automatic maintenance** | Turns scheduled maintenance on; Operation mode *Full* (cleanup, then repair), *Repair only*, *Disk cleanup only* or *Audit only*; verbose logging | Off. Mode Full, verbose off |
+| 2 | **Maintenance schedule** | Daily, weekly, every two weeks, monthly on a day, monthly on the Nth weekday, or every N hours; hour and minute; random delay; catch-up | Weekly, Wednesday 02:00, delay up to 30 min, catch-up on |
+| 3 | **Run maintenance now (on demand)** | One run per new *Run token*, with a scope, even when scheduled maintenance is off; optionally ignores the power and network conditions | Off. Scope Full, conditions respected |
+| 4 | **Power and network conditions** | Require AC power, minimum battery, pause during Battery Saver, no repair download on metered networks | AC not required, minimum 20 %, Battery Saver ignored, metered networks skip downloads |
+| 5 | **System repair (DISM and SFC)** | DISM repair source (WIM, ESD or folder) and *use only the source* (`/LimitAccess`) | Empty: Windows Update or WSUS |
+| 6 | **Disk cleanup** | Cleanup groups, Recycle Bin age, minimum file age | Everything on except Windows.old, driver packages and Reset base; Recycle Bin items older than 30 days; files newer than 2 days kept |
+| 7 | **Agent self-update** | Source, version pin, signer thumbprint and its own schedule | Off. Empty source = official GitHub releases; weekly, Tuesday 12:00, delay up to 120 min |
+| 8 | **Uninstall protection** | Password, or `sha256:<hex>`, required to uninstall | Off |
 
----
-
-## Policy catalog
-
-All policies are machine policies under `HKLM\SOFTWARE\Policies\WinAutoRepair`. Every policy is tri-state: *Not configured* = engine default, *Enabled* = your values, *Disabled* = explicit off (where applicable).
-
-| Category | Policy | Registry |
-|---|---|---|
-| **01 - Agent and Activation** | Enable WinAutoRepair automatic maintenance agent | `Enabled`, `OperationMode` |
-| | Immediate on-demand execution (remote trigger token) | `OnDemand\*` |
-| **02 - Schedule and Maintenance Window** | Maintenance schedule (6 frequencies, days, time, jitter) | `Schedule\*` |
-| | Allowed hours (maintenance window) | `MaintenanceWindow\*` |
-| **03 - Resilience** | Powered-off catch-up and post-restart resume | `Resilience\*` |
-| **04 - Safeguards** | Power, metered network, disk space and CPU priority | `Safeguards\*` |
-| **05 - System Integrity Repair** | Execution strategy and order · DISM · WinSxS cleanup · SFC | `Repair\*`, `DISM\*`, `WinSxSCleanup\*`, `SFC\*` |
-| **06 - Silent Disk Cleanup** | Disk Cleanup (28 categories) · Multi-user profile cleanup | `Cleanmgr\*`, `ProfileCleanup\*` |
-| **07 - Logs and Post-Execution** | Intune (IME) logs, JSON and Event Log · Post-repair restart | `Logging\*`, `Reboot\*` |
-| **08 - Agent Self-Update** *(2.1)* | Agent self-update (WinAutoRepair.msi) · Self-update schedule | `SelfUpdate\*`, `SelfUpdate\Schedule\*` |
-
-Every value, range and default: **[docs/POLICIES.md](docs/POLICIES.md)** (generated from the ADMX/ADML and verified by unit tests).
+Every option, registry value, range and default: **[docs/POLICIES.md](docs/POLICIES.md)** (generated from the ADMX/ADML) and the **[wiki policy reference](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Policy-Reference)**.
 
 ---
 
-## Power behavior
+## Disk cleanup
 
-| Configuration | On AC power | On battery |
-|---|---|---|
-| *Safeguards* **Not configured / Disabled** (default) | Runs | Runs while battery ≥ **20%**; waits below it |
-| *Minimum battery charge* = `0` | Runs | Always runs |
-| *Require AC power* checked | Runs | Waits for the charger (starts as soon as it is plugged in) |
-| *Pause while Battery Saver is on* checked | Runs | Waits while Battery Saver / Energy Saver is on |
+<table><tr>
+<td width="46%"><img src="docs/images/intune/09-cleanup.png" alt="Disk cleanup policy with its default values"></td>
+<td valign="top">
 
-Desktops and VMs without a battery are never affected. An on-demand token with *Bypass safeguards* ignores all of these. Read more: **[Wiki › Power and Safeguards](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Power-and-Safeguards)**.
+The cleanup runs first in a *Full* cycle, as SYSTEM, in two parts:
+
+1. A **native cleaner** that visits every profile listed in the registry (local, domain and Entra ID accounts), the Windows and system-service temp folders and the Recycle Bin of every fixed drive.
+2. **`cleanmgr /sagerun:4242`** with only the Disk Cleanup handlers that belong to the enabled groups (Delivery Optimization, setup logs, Defender history, Windows.old and so on).
+
+Groups: temporary files, browser caches, Windows Update files and component store cleanup, error reports and crash dumps, system caches, Recycle Bin, and the opt-in *Previous Windows installation*, *Old driver packages* and *Reset base*.
+
+</td></tr></table>
+
+What it never does: follow links or junctions, delete files in use, touch files newer than the minimum age (2 days by default; measured by the newer of creation and last write time), or touch cookies, passwords, bookmarks, history and extensions. The Recycle Bin is cleaned by deletion date: items deleted more recently than the configured number of days (30 by default) stay. *Audit only* measures what would be freed and deletes nothing. Details: **[Wiki › Disk Cleanup](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Disk-Cleanup)**.
 
 ---
 
-## Scheduling
+## System repair
 
-| Frequency | Example |
-|---|---|
-| Daily | Every day at 02:00 |
-| Weekly | Monday, Wednesday and Friday at 02:00 |
-| Biweekly | Every other week on Wednesday |
-| Monthly (fixed day) | Day 15 at 03:00 (day 31 runs on the last day of shorter months) |
-| Monthly (Nth weekday) | 3rd Wednesday at 02:00 — one week after Patch Tuesday |
-| Every N hours *(2.1)* | Every 6 hours from 00:30 → 00:30, 06:30, 12:30, 18:30 |
+Every repair runs in this order:
 
-Add up to 240 minutes of deterministic jitter per device and an optional maintenance window (e.g. 18:00–07:00). Read more: **[Wiki › Scheduling](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Scheduling)**.
+1. `DISM /Online /Cleanup-Image /RestoreHealth` (with your repair source and `/LimitAccess` when configured).
+2. `SFC /scannow`.
+3. A second SFC pass when the first one repaired files or could not repair everything.
+4. In cycles that include cleanup and have the *Windows Update files* group (or *Reset base*) enabled: component store cleanup (`DISM /StartComponentCleanup`, plus `/ResetBase` when enabled), at most every 7 days and never with a restart pending.
+
+Guardrails: a **pending restart defers the repair** to just after the next boot; on a **metered network** without a local source DISM only runs `/ScanHealth`; less than 1 GB free on the system drive fails the repair instead of starting it; the agent **never restarts the device** and raises event 1004 when a restart is needed. DISM and SFC run hidden, at below-normal priority, inside a Job Object. Details: **[Wiki › Repair: DISM and SFC](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Repair-DISM-and-SFC)**.
+
+If a restart, shutdown or power loss interrupts a cycle, the service stops the tool tree, keeps a checkpoint per step and resumes at the unfinished step after the next boot (at most 3 attempts, so a failing cycle cannot loop).
+
+---
+
+## Uninstall protection
+
+<table><tr>
+<td width="46%"><img src="docs/images/intune/14-uninstall-protection.png" alt="Uninstall protection policy with a sha256 value"></td>
+<td valign="top">
+
+With the policy enabled and a password set, removing the agent without the password fails with Windows Installer error **1603**, the uninstall is rolled back and event **1022** is logged. Upgrades and self-updates are never blocked.
+
+```powershell
+# Intune Win32 app uninstall command
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Uninstall-WinAutoRepair.ps1 -Password "your password"
+
+# Without Intune
+msiexec /x {ProductCode} UNINSTALL_PASSWORD="your password" /qn
+```
+
+To mass-uninstall without a password, set the policy to *Disabled* for the group, wait for it to apply, then uninstall.
+
+</td></tr></table>
+
+Store the policy value as `sha256:<64 hex characters>` so the plain password never sits on the devices; the uninstall command still carries the plain password. The service restricts the registry key to SYSTEM (full) and Administrators (read). This is **tamper resistance against users and accidental removal, not a boundary against local administrators**. Read the caveats in [SECURITY.md](SECURITY.md#uninstall-protection) and the [wiki page](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Uninstall-Protection).
 
 ---
 
 ## Agent self-update
 
-Enable **08 - Agent Self-Update › Agent self-update** and the service keeps `WinAutoRepair.msi` current by itself, on its own **Self-update schedule** (same frequencies as maintenance, default *Tuesday 12:00 + up to 120 min jitter*).
+The service can update itself on its own schedule. Source (empty = official GitHub releases): `owner/repo`, an HTTPS URL to `WinAutoRepair-update.json` or `WinAutoRepair.msi`, or a UNC path or folder. Optionally pin a version and a signer thumbprint.
 
-```mermaid
-sequenceDiagram
-    participant S as WinAutoRepair service (SYSTEM)
-    participant R as Source (GitHub / HTTPS / UNC)
-    participant M as Windows Installer
-    S->>S: scheduled window reached, safeguards OK, no maintenance running
-    S->>R: read WinAutoRepair-update.json (or API / manifest / share)
-    R-->>S: version, MSI URL, SHA-256
-    S->>R: download WinAutoRepair.msi → %ProgramData%\WinAutoRepair\Updates (SYSTEM/Admins ACL)
-    S->>S: verify SHA-256 / Authenticode, UpgradeCode, ProductVersion > installed
-    S->>M: msiexec /i /qn /norestart (event 1032)
-    M->>S: stop service → MajorUpgrade → start new version
-    S->>S: new version confirms success (event 1031) or records failure (1033)
-```
-
-| Option | Values |
-|---|---|
-| Mode | Download, validate and install · Check and report only |
-| Source type | GitHub Releases (official repo or `owner/repo`) · HTTPS URL (`.msi` or JSON manifest) · File share / UNC |
-| Channel | Stable · Stable + pre-releases (GitHub) |
-| Pin to version | e.g. `2.1.0` for ring-based rollouts; blank = latest |
-| Integrity | SHA-256 (policy, `SHA256SUMS.txt`, `.sha256`, manifest) **or** valid Authenticode; optional *Require signature* and signer thumbprint pinning |
-| Network | Machine proxy or explicit proxy URL · optional *Defer on metered networks* |
-| Power / timing | Respect safeguards (policy 04) · catch up after missed windows |
-
-Manual control: `WinAutoRepair.exe update --check` (exit code `10` = update available) and `WinAutoRepair.exe update --now`. A version that fails twice is skipped until a newer one exists; downgrades are blocked by the MSI. Full guide, enterprise hosting (Azure Blob, internal web, file share) and Intune detection guidance: **[Wiki › Agent Self-Update](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Agent-Self-Update)**.
+Every package is verified before installation: **SHA-256** from the release (`SHA256SUMS.txt` or the manifest) and/or an **Authenticode** signature from the pinned thumbprint, the MSI `UpgradeCode`, and a version newer than the installed one (or equal to the pin). Downgrades are never installed. The update waits while maintenance runs, honors the power and network conditions and is confirmed after the service restarts (events 1030 to 1034). Details: **[Wiki › Agent Self-Update](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Agent-Self-Update)**.
 
 ---
 
-## Resilience and checkpoints
+## Logs and events
 
-| Situation | What the service does |
-|---|---|
-| Device off at the scheduled time | At the next boot, waits `BootDelayMinutes` (default 5) and runs the missed window (*CatchUp*), up to `CatchUpMaxAgeDays`. |
-| Asleep / hibernated | Wakes on the power-resume event and runs the missed window. |
-| Restart, shutdown or power loss mid-cycle | `OnShutdown` stops child processes, saves completed steps and marks the run `Interrupted` (event 1011); the next boot resumes **only the unfinished step**, up to `MaxResumeAttempts`. |
-| Restart pending (Windows Update) | Runs cleanup, defers DISM/SFC (avoids CBS `0x800F082F`) and repairs right after the reboot. |
-| Low battery / AC required | Defers (event 1003) and starts on the power-status-change event. |
-| Metered connection | Runs DISM `ScanHealth` instead of downloading repair content (unless a local `/Source` is set). |
-
----
-
-## Logs, events and monitoring
-
-Default folder: `C:\ProgramData\Microsoft\IntuneManagementExtension\Logs` (collected by Intune *Collect diagnostics*).
+Folder: `C:\ProgramData\Microsoft\IntuneManagementExtension\Logs` (collected by Intune *Collect diagnostics*).
 
 | File | Content |
 |---|---|
-| `WinAutoRepair.log` | Main CMTrace/OneTrace log (UTF-8 BOM, rotation) |
-| `WinAutoRepair-DISM.log` | DISM session log (`/LogLevel:3`) |
-| `WinAutoRepair-SFC.log` | `[SR]` lines extracted from `CBS.log` |
-| `WinAutoRepair-Summary.json` | Machine-readable result of the last cycle |
-| `WinAutoRepair-SelfUpdate-msiexec.log` | Verbose msiexec log of the last self-update *(2.1)* |
+| `WinAutoRepair.log` | Main CMTrace log (UTF-8 with BOM), rotated at 5 MB, 4 archives kept |
+| `WinAutoRepair-Summary.json` | Machine-readable result of the last cycle (`schemaVersion` 3.0) |
+| `WinAutoRepair-DISM.log` | DISM log (`/LogLevel:3`) |
+| `WinAutoRepair-SFC.log` | `[SR]` lines taken from `CBS.log` |
+| `WinAutoRepair-SelfUpdate-msiexec.log` | Verbose msiexec log of the last self-update |
 
-**Event Log** (*Application*, source `WinAutoRepair`): `1000` success · `1001` warning · `1002` failure · `1003` deferred · `1010` cycle started · `1011` interrupted/checkpoint saved · `1020` service started · `1021` uninstalled · `1030` update available · `1031` updated · `1032` installing update · `1033` update failed · `1034` update package rejected.
-
-Ready-made **Remediations** (`Intune/Remediation`) and **Custom compliance** (`Intune/Compliance`) scripts surface health in the Intune portal. Read more: **[Wiki › Logs, Events and Monitoring](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Logs-Events-and-Monitoring)**.
+**Event Log** (*Application*, source `WinAutoRepair`): `1000` success · `1001` warning · `1002` failure · `1003` deferred · `1004` restart required · `1010` cycle started · `1011` interrupted, checkpoint saved · `1020` service started · `1021` uninstalled · `1022` uninstall blocked · `1023` uninstall authorized · `1030` update available · `1031` updated · `1032` installing update · `1033` update failed · `1034` update package rejected.
 
 ---
 
 ## Command line
 
-`C:\Program Files\WinAutoRepair\WinAutoRepair.exe` (also registered in *App Paths*):
+`C:\Program Files\WinAutoRepair\WinAutoRepair.exe` (also registered in *App Paths*; output is in English):
 
 ```powershell
 WinAutoRepair.exe status [--json]      # service, schedule, next run, last result, self-update state
-WinAutoRepair.exe policy [--json]      # effective policy read from the registry
+WinAutoRepair.exe policy [--json]      # effective policy read from the registry (never prints the password)
 WinAutoRepair.exe trigger              # ask the SYSTEM service to start a cycle now
-WinAutoRepair.exe run [--force] [--audit | --repair-only | --cleanup-only]   # interactive run (admin)
-WinAutoRepair.exe update [--check] [--json]   # check the update source (0 = current, 10 = update available, 1 = failure)
+WinAutoRepair.exe run [--force] [--audit | --repair-only | --cleanup-only] [--verbose]   # run in this console (administrator)
+WinAutoRepair.exe update [--check] [--json]   # check the source, download and verify, never install (0 = current, 10 = update available, 1 = failure)
 WinAutoRepair.exe update --now         # ask the service to download, verify and install the update now
 WinAutoRepair.exe version
 ```
 
-Full reference: **[Wiki › Command Line](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Command-Line)**.
+`run` honors the power conditions unless you add `--force`, which also ignores the *Enable automatic maintenance* policy. Full reference: **[Wiki › Command Line](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Command-Line)**.
 
 ---
 
-## Screenshots
+## Group Policy
 
-<details>
-<summary><b>Show real screenshots (Group Policy editor, services, registry, CMTrace, console)</b></summary>
+1. Copy `ADMX/WinAutoRepair.admx` and `ADMX/en-US/WinAutoRepair.adml` to the Central Store (`\\<domain>\SYSVOL\<domain>\Policies\PolicyDefinitions` and its `en-US` folder).
+2. Assign `WinAutoRepair.msi` with *Computer Configuration › Policies › Software Settings › Software installation*, or with your software distribution tool: `msiexec /i WinAutoRepair.msi /qn /norestart`.
+3. Configure **Computer Configuration › Policies › Administrative Templates › WinAutoRepair**.
 
-<p align="center"><img src="docs/images/screens/gpedit-tree.png" alt="WinAutoRepair policy tree in the Group Policy editor" width="100%"></p>
-<p align="center"><img src="docs/images/screens/gpedit-schedule.png" alt="Maintenance schedule policy" width="100%"></p>
-<p align="center"><img src="docs/images/screens/gpedit-resilience.png" alt="Resilience and checkpoint policy" width="100%"></p>
-<p align="center"><img src="docs/images/screens/gpedit-cleanmgr.png" alt="Disk Cleanup category selection" width="100%"></p>
-<p align="center"><img src="docs/images/screens/services-msi.png" alt="WinAutoRepair Maintenance Agent service" width="100%"></p>
-<p align="center"><img src="docs/images/screens/regedit.png" alt="Policy values under HKLM\SOFTWARE\Policies\WinAutoRepair" width="100%"></p>
-<p align="center"><img src="docs/images/screens/cmtrace.png" alt="WinAutoRepair.log in CMTrace" width="100%"></p>
-<p align="center"><img src="docs/images/screens/console-run.png" alt="Interactive maintenance run" width="100%"></p>
-<p align="center"><img src="docs/images/screens/console-status.png" alt="Agent status" width="100%"></p>
+On stand-alone machines `msiexec /i WinAutoRepair.msi /qn INSTALL_LOCAL_ADMX=1` also copies the templates to `C:\Windows\PolicyDefinitions` (remembered across upgrades). Details: **[Wiki › Deploy with Group Policy](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Deploy-with-Group-Policy)**.
 
-<sub>Screenshots were captured on v2.0; the 2.1 templates add category 08 and the new options described above.</sub>
-</details>
+---
+
+## How it is tested
+
+CI runs on every push to `main` and every pull request (documentation-only pushes are skipped), on GitHub Actions `windows-2025` runners (Windows build 26100):
+
+- **25 xUnit tests**: schedule math, policy loading, cleanup rules, uninstall protection, self-update state machine, and parity between the ADMX/ADML and the C# schema. They also run on Linux.
+- **End-to-end tests as SYSTEM**: MSI install and service configuration; live policy reload, including a burst of 40 changes; a **real cleanup across a second user profile** (temp, browser caches, crash dumps, thumbnails, Recycle Bin) that keeps recent files, files in use, bookmarks and cookies, data behind junctions and new Recycle Bin items; *Audit only* changes nothing; a **real repair**: a protected system file is corrupted, the service is stopped in the middle of DISM (the process tree is killed), the cycle resumes after the restart and SFC restores the original file; one cycle at a time; **self-update 3.0.0 to 3.0.1** from a folder, with a tampered package rejected first; **uninstall protection** (`msiexec /x` without and with a wrong password returns 1603, the password never appears in the MSI log, the Intune script with the password removes everything).
+- A negative test: on Windows Server 2022 (build 20348) the MSI refuses to install (1603).
+- PSScriptAnalyzer on the PowerShell scripts.
 
 ---
 
 ## Building from source
 
-Prerequisites on Windows: **.NET 8 SDK** (WiX Toolset v5 and `IntuneWinAppUtil.exe` are restored/downloaded automatically).
+Prerequisites on Windows: **.NET 8 SDK** (WiX Toolset v5 and `IntuneWinAppUtil.exe` are restored or downloaded automatically).
 
 ```powershell
 dotnet test .\WinAutoRepair.sln -c Release      # unit tests + ADMX/ADML/C# parity
-.\tools\Build-Release.ps1                       # dist\: MSI, .intunewin, ADMX/Intune ZIPs, update manifest, SHA256SUMS.txt
+.\tools\Build-Release.ps1                       # dist\: MSI, .intunewin, ADMX and Intune ZIPs, update manifest, SHA256SUMS.txt
+python3 tools/New-PolicyReference.py            # regenerate docs/POLICIES.md and docs/POLICIES.pt-BR.md from the ADMX/ADML
 ```
 
-The product version lives only in **`Directory.Build.props`**; tests fail if `WarConstants.Version`, the MSI or the detection script drift. CI builds the MSI and runs end-to-end Pester tests (install, service, real SYSTEM runs, self-update validation, uninstall) on Windows Server 2022 and 2025. Read more: **[Wiki › Building from Source](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Building-from-Source)**.
-
----
-
-## Troubleshooting
-
-| Symptom | Check |
-|---|---|
-| Scheduled cycle did not start | `WinAutoRepair.exe status`: *Política Habilitada* must be *Sim (Ativo)*; *Adiamento Ativo* shows battery, window or Battery Saver reasons. (Console and log messages are in Portuguese; field names are listed in the [Command Line](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Command-Line) page.) |
-| DISM `0x800F081F` / `0x800F0906` / `0x800F0954` | No access to repair content: set **DISM › Repair source** to `WIM:\\server\share\install.wim:1` (+ *Limit access*). |
-| Self-update says *no integrity evidence* | Publish `SHA256SUMS.txt` / `.sha256` next to the MSI, use a JSON manifest with `sha256`, set *Expected SHA-256* or sign the MSI. |
-| Intune shows the app as *failed* after a self-update | Switch the Win32 detection rule to `Detect-WinAutoRepair.ps1` (version ≥ baseline). |
-| Importing the new ADMX in Intune fails | Intune does not replace an imported ADMX in place: remove the profiles that use it, delete the old template, then import `WinAutoRepair.admx` + `en-US` ADML again. |
-
-More: **[Wiki › Troubleshooting](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Troubleshooting)** · **[FAQ](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/FAQ)**.
+The product version lives only in `Directory.Build.props`; tests fail if the assemblies, the MSI or the detection script drift. Details: **[Wiki › Building from Source](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Building-from-Source)**.
 
 ---
 
@@ -346,7 +263,10 @@ More: **[Wiki › Troubleshooting](https://github.com/sesantanajr/Intune-WinAuto
 | | English | Português |
 |---|---|---|
 | Wiki | [Home](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki) | [Início](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/pt-BR-Inicio) |
-| Policy reference | [docs/POLICIES.md](docs/POLICIES.md) | [docs/POLICIES.pt-BR.md](docs/POLICIES.pt-BR.md) |
+| Deploy with Intune | [Deploy with Intune](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Deploy-with-Intune) | [Implantação no Intune](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/pt-BR-Implantacao-Intune) |
+| Policy reference | [Wiki](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Policy-Reference) · [docs/POLICIES.md](docs/POLICIES.md) | [Wiki](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/pt-BR-Referencia-de-Politicas) · [docs/POLICIES.pt-BR.md](docs/POLICIES.pt-BR.md) |
+| Topics | [Uninstall Protection](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Uninstall-Protection) · [Disk Cleanup](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Disk-Cleanup) · [Repair: DISM and SFC](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Repair-DISM-and-SFC) · [Agent Self-Update](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Agent-Self-Update) | [pt-BR wiki index](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/pt-BR-Inicio) |
+| Troubleshooting | [Troubleshooting](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Troubleshooting) | [Solução de problemas](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/pt-BR-Solucao-de-Problemas) |
 | Architecture | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | [docs/ARCHITECTURE.pt-BR.md](docs/ARCHITECTURE.pt-BR.md) |
 | Security | [SECURITY.md](SECURITY.md) | [SECURITY.md](SECURITY.md#português) |
 | Changelog | [CHANGELOG.md](CHANGELOG.md) | [CHANGELOG.md](CHANGELOG.md) |

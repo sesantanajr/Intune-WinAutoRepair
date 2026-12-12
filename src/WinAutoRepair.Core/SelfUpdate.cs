@@ -14,10 +14,10 @@ namespace WinAutoRepair.Core
     // ======================================================================================
     //  Agent self-update (WinAutoRepair.msi) controlled by ADMX policy (Intune/GPO)
     //
-    //  Flow: own schedule (SelfUpdate\Schedule) -> power/network safeguards -> resolve
+    //  Flow: own schedule (schedule values in the SelfUpdate key) -> power/network safeguards -> resolve
     //  the source (GitHub Releases, HTTPS URL/JSON manifest or UNC file share) -> download to
     //  %ProgramData%\WinAutoRepair\Updates (ACL: SYSTEM/Administrators only) -> validate SHA-256
-    //  and/or Authenticode signature -> validate the MSI UpgradeCode/ProductVersion -> msiexec /qn.
+    //  and/or Authenticode signature -> validate the MSI ProductName/UpgradeCode/ProductVersion -> msiexec /qn.
     //  The MSI stops the service, performs the MajorUpgrade and starts it again; the new version
     //  confirms the result in ReconcileAfterStart() (events 1030-1034 in the Application log).
     // ======================================================================================
@@ -622,6 +622,8 @@ namespace WinAutoRepair.Core
                 MsiPackageInfo info = _verifier.ReadMsi(pkgPath);
                 if (info == null || !string.Equals(NormalizeGuid(info.UpgradeCode), NormalizeGuid(WarConstants.MsiUpgradeCode), StringComparison.OrdinalIgnoreCase))
                     throw new SecurityException($"the package is not WinAutoRepair (UpgradeCode {info?.UpgradeCode ?? "missing"}).");
+                if (!string.Equals((info.ProductName ?? string.Empty).Trim(), WarConstants.ProductName, StringComparison.OrdinalIgnoreCase))
+                    throw new SecurityException($"the package is not WinAutoRepair (ProductName '{info.ProductName}').");
                 if (!UpdateVersion.TryParse(info.ProductVersion, out _))
                     throw new InvalidOperationException($"Invalid ProductVersion in the MSI: '{info.ProductVersion}'.");
                 if (candidate.Version != null && UpdateVersion.Compare(info.ProductVersion, candidate.Version) != 0)
