@@ -388,7 +388,8 @@ Describe 'Real repair with DISM and SFC, interrupted and resumed' {
 Describe 'One cycle at a time' {
     It 'Defers a service trigger while a console run holds the cycle, then runs it' {
         $prevEnd = Get-St 'LastRunEndUtc'
-        $console = Start-Process -FilePath $ExePath -ArgumentList 'run --cleanup-only --force' -PassThru -WindowStyle Hidden
+        # A repair-only run (DISM RestoreHealth + SFC) holds the cycle for minutes, long enough to observe it
+        $console = Start-Process -FilePath $ExePath -ArgumentList 'run --repair-only --force' -PassThru -WindowStyle Hidden
         Wait-Condition -TimeoutSeconds 60 -Predicate { (Get-St 'RunState') -eq 'Running' } | Should -BeTrue
         & $ExePath trigger | Out-Null
         $LASTEXITCODE | Should -Be 0
@@ -398,7 +399,6 @@ Describe 'One cycle at a time' {
         Wait-Condition -TimeoutSeconds 1200 -Predicate { (Get-St 'LastRunReason') -eq 'ServiceTrigger' -and (Get-St 'RunState') -eq 'Idle' } | Should -BeTrue
         Get-LogText | Should -Match 'A maintenance cycle is running in another process'
         Get-St 'PendingServiceTrigger' | Should -BeNullOrEmpty
-        Get-LogText | Should -Match 'Disk Cleanup handlers run only in the SYSTEM service'
     }
 
     AfterAll {
@@ -443,7 +443,8 @@ Describe 'Agent self-update from a local source' {
         } | Should -BeTrue
         (& $ExePath version | Out-String).Trim() | Should -Be '3.0.1'
         Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'WinAutoRepair'; Id = 1031 } -MaxEvents 1 | Should -Not -BeNullOrEmpty
-        @((New-Object -ComObject WindowsInstaller.Installer).RelatedProducts($UpgradeCode)).Count | Should -Be 1
+        # The service restarts inside the msiexec transaction: wait for Windows Installer to register the new product
+        Wait-Condition -TimeoutSeconds 180 -Predicate { @((New-Object -ComObject WindowsInstaller.Installer).RelatedProducts($UpgradeCode)).Count -eq 1 } | Should -BeTrue
     }
 }
 

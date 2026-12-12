@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Renderiza a capa (docs/design/cover.html) em PNG usando Chromium headless.
-# Uso: CHROME=/caminho/chrome-headless-shell ./docs/design/render.sh
+# Renders the cover (docs/design/cover.html) to PNG with headless Chromium.
+# Usage: CHROME=/caminho/chrome-headless-shell ./docs/design/render.sh
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 CHROME="${CHROME:-$(ls ~/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell 2>/dev/null | sort | tail -1)}"

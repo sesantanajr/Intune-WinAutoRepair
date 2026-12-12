@@ -1,12 +1,12 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Intune-WinAutoRepair — Capa</title>
+<title>Intune-WinAutoRepair — Cover</title>
 <!--
-  Capa do repositório Intune-WinAutoRepair (1280x640 CSS px).
+  Intune-WinAutoRepair repository cover (1280x640 CSS px).
   Autocontido: sem fontes ou recursos externos (apenas SVG inline).
-  Renderização (exemplo):
+  Rendering (example):
     chrome-headless-shell --headless --no-sandbox --disable-gpu --hide-scrollbars \
       --force-device-scale-factor=2 --window-size=1280,640 \
       --screenshot=docs/images/cover.png file:///.../docs/design/cover.html
@@ -203,15 +203,15 @@
     <div class="left">
       <div class="brand">
         <div class="tiles"><i></i><i></i><i></i><i></i></div>
-        <div class="eyebrow">Microsoft Intune · Windows 10/11</div>
-        <div class="badge">v2.0 · Pacote MSI</div>
+        <div class="eyebrow">Microsoft Intune · Windows 11 24H2+</div>
+        <div class="badge">v3.0 · MSI package</div>
       </div>
 
       <div class="main">
       <h1><span class="a">Intune&#8209;</span><span class="b">WinAutoRepair</span></h1>
 
-      <p class="tagline">Reparo automático do Windows com SFC, DISM e Limpeza de Disco</p>
-      <p class="sub">Instalador <b>MSI 64&#8209;bit</b><span class="dot">·</span>Serviço <b>SYSTEM</b><span class="dot">·</span>Políticas <b>ADMX/ADML</b> (Intune e GPO)</p>
+      <p class="tagline">Silent Windows repair and real disk cleanup, driven by Intune</p>
+      <p class="sub"><b>64&#8209;bit MSI</b><span class="dot">·</span><b>SYSTEM</b> service<span class="dot">·</span><b>8 ADMX</b> policies (Intune and GPO)</p>
 
       <div class="chips">
         <span class="chip">
@@ -228,15 +228,15 @@
         </span>
         <span class="chip">
           <svg viewBox="0 0 24 24" fill="none" stroke="#fcd34d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>
-          Agendamento resiliente
+          Every user profile
         </span>
         <span class="chip">
           <svg viewBox="0 0 24 24" fill="none" stroke="#f9a8d4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.3 7l8.7 5 8.7-5M12 22V12"/></svg>
-          <code>WinAutoRepair.msi</code>
+          Password&#8209;protected uninstall
         </span>
         <span class="chip">
           <svg viewBox="0 0 24 24" fill="none" stroke="#c4b5fd" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/><path d="M9 13h7M9 17h5"/></svg>
-          Logs CMTrace no IME
+          Self&#8209;update
         </span>
       </div>
       </div>
@@ -245,7 +245,7 @@
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
         <span class="url">github.com/sesantanajr/Intune-WinAutoRepair</span>
         <span class="sep">|</span>
-        <span>por Sérgio Sant'Ana Júnior</span>
+        <span>by Sérgio Sant'Ana Júnior</span>
       </div>
     </div>
 
@@ -266,20 +266,20 @@
           </div>
         </div>
         <div class="toolbar">
-          <span class="pill sys">Serviço SYSTEM</span>
-          <span class="pill">MSI Nativo</span>
+          <span class="pill sys">SYSTEM service</span>
+          <span class="pill">Native MSI</span>
           <span class="path">…\IntuneManagementExtension\Logs</span>
         </div>
         <div class="log">
-          <div class="row"><span class="ts">[02:00:03]</span><span class="msg">Início da manutenção (gatilho: <span class="y">Scheduled</span>)</span><span class="st info"></span></div>
-          <div class="row"><span class="ts">[02:00:04]</span><span class="msg">DISM /Online /Cleanup-Image /RestoreHealth</span><span class="st run"></span></div>
-          <div class="row"><span class="ts">[02:14:41]</span><span class="msg">DISM concluído — <span class="g">código 0</span></span><span class="st ok"></span></div>
-          <div class="row"><span class="ts">[02:14:42]</span><span class="msg">SFC /scannow — <span class="g">nenhuma violação de integridade</span></span><span class="st ok"></span></div>
-          <div class="row"><span class="ts">[02:21:10]</span><span class="msg">Cleanmgr — <span class="g">3,42 GB liberados</span></span><span class="st ok"></span></div>
-          <div class="row hl"><span class="ts">[02:21:11]</span><span class="msg">Manutenção concluída: Sucesso</span><span class="st ok"></span></div>
+          <div class="row"><span class="ts">[03:00:00]</span><span class="msg">Maintenance started (reason: <span class="y">Scheduled</span>)</span><span class="st info"></span></div>
+          <div class="row"><span class="ts">[03:00:04]</span><span class="msg">Disk cleanup (all profiles) — <span class="g">311.4 MB freed</span></span><span class="st run"></span></div>
+          <div class="row"><span class="ts">[03:00:14]</span><span class="msg">DISM RestoreHealth — <span class="g">repaired</span></span><span class="st ok"></span></div>
+          <div class="row"><span class="ts">[03:09:52]</span><span class="msg">SFC /scannow — <span class="g">corrupt files repaired</span></span><span class="st ok"></span></div>
+          <div class="row"><span class="ts">[03:11:20]</span><span class="msg">SFC second pass — <span class="g">no violations</span></span><span class="st ok"></span></div>
+          <div class="row hl"><span class="ts">[03:11:21]</span><span class="msg">Maintenance finished: Success</span><span class="st ok"></span></div>
         </div>
         <div class="status">
-          <span>SFC · DISM · Cleanmgr</span>
+          <span>Cleanup · DISM · SFC</span>
           <div class="bar"><i></i></div>
           <b>100%</b>
         </div>
@@ -287,7 +287,7 @@
 
       <div class="sched">
         <svg viewBox="0 0 24 24" fill="none" stroke="#7cc4ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="M9.5 14.5l2 2 3.5-3.5" stroke="#86efac"/></svg>
-        <div><b>Seg · Qua · Sex — 02:00</b><span>Retoma no próximo boot</span></div>
+        <div><b>Monthly (last Thu) · 03:00</b><span>Resumes after a restart</span></div>
       </div>
 
       <div class="shield">
