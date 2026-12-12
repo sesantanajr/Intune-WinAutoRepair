@@ -3,6 +3,9 @@ name: Screenshots
 # Produces the REAL screenshots used in the README (gpedit.msc with the ADMX, Windows Services, Registry Editor and the
 # PowerShell console of a real maintenance run) plus the real CMTrace log, on a disposable GitHub-hosted runner.
 on:
+  # Re-captured whenever the capture tool or this workflow changes (and on demand)
+  push:
+    paths: ['tools/screenshots/**', '.github/workflows/screenshots.yml']
   workflow_dispatch:
     inputs:
       part:
