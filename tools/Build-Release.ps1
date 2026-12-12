@@ -97,6 +97,8 @@ if (-not $SkipIntuneWin) {
 
 Write-Host '[4/4] Packaging the ADMX/ADML templates, Intune scripts and SHA-256 checksums...' -ForegroundColor Cyan
 Compress-Archive -Path (Join-Path $repoRoot 'ADMX\*') -DestinationPath (Join-Path $outDir.FullName 'WinAutoRepair-ADMX.zip') -Force
+Copy-Item -LiteralPath (Join-Path $repoRoot 'ADMX\WinAutoRepair.admx') -Destination $outDir.FullName -Force
+Copy-Item -LiteralPath (Join-Path $repoRoot 'ADMX\en-US\WinAutoRepair.adml') -Destination $outDir.FullName -Force
 Compress-Archive -Path (Join-Path $repoRoot 'Intune\*') -DestinationPath (Join-Path $outDir.FullName 'WinAutoRepair-IntuneScripts.zip') -Force
 
 $hashLines = Get-ChildItem -LiteralPath $outDir.FullName -File | Sort-Object Name | ForEach-Object {

@@ -33,8 +33,23 @@ WinAutoRepair is a native Windows service (`WinAutoRepair.exe`, .NET Framework 4
 
 > **Upgrading from 2.x:** the ADMX was rewritten (8 policies in one category instead of 16 in 8), so **2.x policy values are ignored** and the settings must be configured again. Remove the profiles that use the 2.x template and the 2.x template itself before importing the 3.0 files (replacing an imported ADMX in place is not something this project tests). See the [upgrade page in the wiki](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Upgrading-from-2.x) and the [changelog](CHANGELOG.md#300---2026-12-12).
 
+## Download
+
+Version **3.0.0**. Direct links to the files of the [latest release](https://github.com/sesantanajr/Intune-WinAutoRepair/releases/latest):
+
+| File | What it is for |
+|---|---|
+| [**WinAutoRepair.msi**](https://github.com/sesantanajr/Intune-WinAutoRepair/releases/latest/download/WinAutoRepair.msi) | The agent: 64-bit Windows Installer package (silent: `msiexec /i WinAutoRepair.msi /qn`) |
+| [**WinAutoRepair.intunewin**](https://github.com/sesantanajr/Intune-WinAutoRepair/releases/latest/download/WinAutoRepair.intunewin) | The same MSI packaged for an Intune Win32 app, with the uninstall script |
+| [**WinAutoRepair.admx**](https://github.com/sesantanajr/Intune-WinAutoRepair/releases/latest/download/WinAutoRepair.admx) | Policy template: upload it in Intune (*Import ADMX*) or copy it to `PolicyDefinitions` |
+| [**WinAutoRepair.adml**](https://github.com/sesantanajr/Intune-WinAutoRepair/releases/latest/download/WinAutoRepair.adml) | English (en-US) language file for the template, uploaded together with the ADMX |
+| [WinAutoRepair-ADMX.zip](https://github.com/sesantanajr/Intune-WinAutoRepair/releases/latest/download/WinAutoRepair-ADMX.zip) | The ADMX and `en-US\WinAutoRepair.adml` in their folder layout |
+| [WinAutoRepair-IntuneScripts.zip](https://github.com/sesantanajr/Intune-WinAutoRepair/releases/latest/download/WinAutoRepair-IntuneScripts.zip) | Detection, uninstall, remediation and custom compliance scripts |
+| [SHA256SUMS.txt](https://github.com/sesantanajr/Intune-WinAutoRepair/releases/latest/download/SHA256SUMS.txt) | SHA-256 of every file, to verify the download |
+
 ## Contents
 
+- [Download](#download)
 - [Requirements](#requirements)
 - [Quick start with Microsoft Intune](#quick-start-with-microsoft-intune)
 - [The eight policies](#the-eight-policies)
@@ -67,7 +82,7 @@ Installing the MSI on its own does nothing yet: until the **Enable automatic mai
 
 ## Quick start with Microsoft Intune
 
-Download the latest **[release](https://github.com/sesantanajr/Intune-WinAutoRepair/releases/latest)**. It contains `WinAutoRepair.intunewin`, `WinAutoRepair.msi`, `WinAutoRepair-ADMX.zip`, `WinAutoRepair-IntuneScripts.zip`, `WinAutoRepair-update.json` and `SHA256SUMS.txt`.
+Download the latest **[release](https://github.com/sesantanajr/Intune-WinAutoRepair/releases/latest)**. It contains `WinAutoRepair.intunewin`, `WinAutoRepair.msi`, `WinAutoRepair.admx`, `WinAutoRepair.adml`, `WinAutoRepair-ADMX.zip`, `WinAutoRepair-IntuneScripts.zip`, `WinAutoRepair-update.json` and `SHA256SUMS.txt`.
 
 **1. Import the templates.** *Devices › Configuration › Import ADMX*: upload `ADMX/WinAutoRepair.admx` together with `ADMX/en-US/WinAutoRepair.adml` (both are in `WinAutoRepair-ADMX.zip`) and wait for the status *Available*. Only the en-US ADML is shipped, so policy and option names are in English in Intune and in Group Policy.
 

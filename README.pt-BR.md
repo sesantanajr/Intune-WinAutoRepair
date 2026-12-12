@@ -33,8 +33,23 @@ O WinAutoRepair é um serviço nativo do Windows (`WinAutoRepair.exe`, .NET Fram
 
 > **Atualizando da 2.x:** o ADMX foi reescrito (8 políticas em uma categoria, em vez de 16 em 8), então **os valores de política da 2.x são ignorados** e as configurações precisam ser refeitas. Remova os perfis que usam o modelo da 2.x e o próprio modelo da 2.x antes de importar os arquivos da 3.0 (substituir um ADMX importado no lugar não é algo que este projeto testa). Veja a [página de atualização na wiki](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/pt-BR-Atualizando-da-2x) e o [changelog](CHANGELOG.md#300---2026-12-12).
 
+## Download
+
+Versão **3.0.0**. Links diretos para os arquivos da [versão mais recente](https://github.com/sesantanajr/Intune-WinAutoRepair/releases/latest):
+
+| Arquivo | Para que serve |
+|---|---|
+| [**WinAutoRepair.msi**](https://github.com/sesantanajr/Intune-WinAutoRepair/releases/latest/download/WinAutoRepair.msi) | O agente: pacote Windows Installer de 64 bits (silencioso: `msiexec /i WinAutoRepair.msi /qn`) |
+| [**WinAutoRepair.intunewin**](https://github.com/sesantanajr/Intune-WinAutoRepair/releases/latest/download/WinAutoRepair.intunewin) | O mesmo MSI empacotado para um aplicativo Win32 do Intune, com o script de desinstalação |
+| [**WinAutoRepair.admx**](https://github.com/sesantanajr/Intune-WinAutoRepair/releases/latest/download/WinAutoRepair.admx) | Modelo de política: envie no Intune (*Import ADMX*) ou copie para `PolicyDefinitions` |
+| [**WinAutoRepair.adml**](https://github.com/sesantanajr/Intune-WinAutoRepair/releases/latest/download/WinAutoRepair.adml) | Arquivo de idioma inglês (en-US) do modelo, enviado junto com o ADMX |
+| [WinAutoRepair-ADMX.zip](https://github.com/sesantanajr/Intune-WinAutoRepair/releases/latest/download/WinAutoRepair-ADMX.zip) | O ADMX e o `en-US\WinAutoRepair.adml` na estrutura de pastas |
+| [WinAutoRepair-IntuneScripts.zip](https://github.com/sesantanajr/Intune-WinAutoRepair/releases/latest/download/WinAutoRepair-IntuneScripts.zip) | Scripts de detecção, desinstalação, correção e conformidade personalizada |
+| [SHA256SUMS.txt](https://github.com/sesantanajr/Intune-WinAutoRepair/releases/latest/download/SHA256SUMS.txt) | SHA-256 de cada arquivo, para conferir o download |
+
 ## Conteúdo
 
+- [Download](#download)
 - [Requisitos](#requisitos)
 - [Início rápido com o Microsoft Intune](#início-rápido-com-o-microsoft-intune)
 - [As oito políticas](#as-oito-políticas)
@@ -67,7 +82,7 @@ Instalar só o MSI ainda não faz nada: enquanto a política **Enable automatic 
 
 ## Início rápido com o Microsoft Intune
 
-Baixe a **[versão mais recente](https://github.com/sesantanajr/Intune-WinAutoRepair/releases/latest)**. Ela contém `WinAutoRepair.intunewin`, `WinAutoRepair.msi`, `WinAutoRepair-ADMX.zip`, `WinAutoRepair-IntuneScripts.zip`, `WinAutoRepair-update.json` e `SHA256SUMS.txt`.
+Baixe a **[versão mais recente](https://github.com/sesantanajr/Intune-WinAutoRepair/releases/latest)**. Ela contém `WinAutoRepair.intunewin`, `WinAutoRepair.msi`, `WinAutoRepair.admx`, `WinAutoRepair.adml`, `WinAutoRepair-ADMX.zip`, `WinAutoRepair-IntuneScripts.zip`, `WinAutoRepair-update.json` e `SHA256SUMS.txt`.
 
 **1. Importe os modelos.** *Devices › Configuration › Import ADMX*: envie `ADMX/WinAutoRepair.admx` junto com `ADMX/en-US/WinAutoRepair.adml` (ambos estão em `WinAutoRepair-ADMX.zip`) e aguarde o status *Available*. Só o ADML en-US é distribuído, então os nomes das políticas e das opções ficam em inglês no Intune e no Group Policy.
 
