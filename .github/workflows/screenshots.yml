@@ -17,7 +17,7 @@ jobs:
   ui:
     name: GPO editor, Windows Services and Registry Editor
     if: ${{ inputs.part == '' || inputs.part == 'All' || inputs.part == 'Ui' }}
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -40,7 +40,7 @@ jobs:
   console:
     name: Real maintenance run (console + logs)
     if: ${{ inputs.part == '' || inputs.part == 'All' || inputs.part == 'Console' }}
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4

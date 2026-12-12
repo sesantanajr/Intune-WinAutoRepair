@@ -1,22 +1,27 @@
 #requires -Version 5.1
 <#
 .SYNOPSIS
-    Captures REAL screenshots of WinAutoRepair on a Windows machine (used by .github/workflows/screenshots.yml).
+    Captures REAL screenshots of WinAutoRepair 3.0 on a Windows machine (used by .github/workflows/screenshots.yml).
 
 .DESCRIPTION
-    Runs on a disposable Windows machine (e.g. a GitHub-hosted windows-latest runner) with an interactive desktop:
-      * installs ADMX\WinAutoRepair.admx in C:\Windows\PolicyDefinitions and the pt-BR ADML as the en-US language
-        file (so the Group Policy editor of an English OS shows the Portuguese texts);
-      * writes a realistic configuration to the local GPO (Machine\Registry.pol) and applies it with gpupdate,
+    Runs on a disposable Windows machine (a GitHub-hosted windows-2025 runner, Windows Server 2025 = build 26100)
+    with an interactive desktop:
+      * installs ADMX\WinAutoRepair.admx and ADMX\en-US\WinAutoRepair.adml in C:\Windows\PolicyDefinitions
+        (the policy templates are English only);
+      * writes a realistic 3.0 configuration to the local GPO (Machine\Registry.pol) and applies it with gpupdate,
         so HKLM\SOFTWARE\Policies\WinAutoRepair is populated and gpedit.msc shows the policies as "Enabled";
-      * installs the engine (-Mode Install) and runs a real maintenance (-Mode Run -Force) in a visible console;
-      * drives gpedit.msc, taskschd.msc and regedit.exe with UI Automation and saves PNG screenshots.
+      * builds and installs WinAutoRepair.msi (tools\Build-Release.ps1), then runs a real disk cleanup
+        (WinAutoRepair.exe run --cleanup-only --force) in a visible console, followed by WinAutoRepair.exe status;
+      * drives gpedit.msc, services.msc and regedit.exe with UI Automation and saves PNG screenshots.
+
+    Output PNG files: gpedit-tree.png, gpedit-cleanup.png, gpedit-schedule.png, gpedit-selfupdate.png,
+    services-msi.png, regedit.png, console-run.png, console-status.png.
 
     DO NOT run this on a production machine: it overwrites the local Group Policy object and system settings.
 
 .PARAMETER Part
-    Ui      : gpedit (tree + 2 policy dialogs), Task Scheduler and Registry Editor.
-    Console : PowerShell console with -Mode Run -Force and -Mode Status, plus the real logs.
+    Ui      : gpedit (tree + 3 policy dialogs), Windows Services and Registry Editor.
+    Console : PowerShell console with "run --cleanup-only --force" and "status", plus the real logs.
     All     : both.
 
 .PARAMETER OutDir
@@ -366,8 +371,8 @@ function Select-TreePath {
 # ======================================================================================================
 #  ADML strings
 # ======================================================================================================
-$AdmlPt = Join-Path $RepoRoot 'ADMX\pt-BR\WinAutoRepair.adml'
-[xml]$AdmlXml = [IO.File]::ReadAllText($AdmlPt, [Text.Encoding]::UTF8)
+$AdmlEn = Join-Path $RepoRoot 'ADMX\en-US\WinAutoRepair.adml'
+[xml]$AdmlXml = [IO.File]::ReadAllText($AdmlEn, [Text.Encoding]::UTF8)
 $AdmlStrings = @{}
 foreach ($s in $AdmlXml.policyDefinitionResources.resources.stringTable.string) { $AdmlStrings[$s.id] = $s.InnerText }
 function S { param([string]$Id) if (-not $AdmlStrings.ContainsKey($Id)) { throw "ADML string '$Id' not found" }; return $AdmlStrings[$Id] }
@@ -376,14 +381,12 @@ function S { param([string]$Id) if (-not $AdmlStrings.ContainsKey($Id)) { throw 
 #  Setup: ADMX + local GPO (Registry.pol) + registry + IME folder
 # ======================================================================================================
 function Install-Admx {
-    Write-Step 'Installing ADMX/ADML into C:\Windows\PolicyDefinitions (pt-BR texts as en-US language file)'
+    Write-Step 'Installing ADMX and en-US ADML into C:\Windows\PolicyDefinitions'
     $pd = Join-Path $env:SystemRoot 'PolicyDefinitions'
+    $d = Join-Path $pd 'en-US'
+    if (-not (Test-Path $d)) { $null = New-Item $d -ItemType Directory -Force }
     Copy-Item (Join-Path $RepoRoot 'ADMX\WinAutoRepair.admx') $pd -Force
-    foreach ($lang in @('en-US', 'pt-BR')) {
-        $d = Join-Path $pd $lang
-        if (-not (Test-Path $d)) { $null = New-Item $d -ItemType Directory -Force }
-        Copy-Item $AdmlPt (Join-Path $d 'WinAutoRepair.adml') -Force
-    }
+    Copy-Item $AdmlEn (Join-Path $d 'WinAutoRepair.adml') -Force
 }
 
 function Get-PolicyEntries {
@@ -391,74 +394,48 @@ function Get-PolicyEntries {
     $e = New-Object System.Collections.Generic.List[object]
     $add = { param($sub, $name, $value) $key = if ($sub) { "$k\$sub" } else { $k }; $e.Add([pscustomobject]@{ Key = $key; Name = $name; Value = $value }) }
 
-    # 01 - Agente
+    # 1 - Enable automatic maintenance: Full (disk cleanup, then DISM + SFC), verbose logging off
     & $add '' 'Enabled' 1
     & $add '' 'OperationMode' 1
-    # 02 - Agendamento v2.0: semanal, seg/qua/sex, 02:00, jitter 30 min
+    & $add '' 'VerboseLogging' 0
+    # 2 - Maintenance schedule: weekly on Wednesday at 02:00, random delay up to 30 minutes, catch-up on
     & $add 'Schedule' 'Configured' 1
     & $add 'Schedule' 'Frequency' 2
     & $add 'Schedule' 'Hour' 2
     & $add 'Schedule' 'Minute' 0
-    foreach ($d in 'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday') { & $add 'Schedule' $d ([int]($d -in @('Monday', 'Wednesday', 'Friday'))) }
+    foreach ($d in 'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday') { & $add 'Schedule' $d ([int]($d -eq 'Wednesday')) }
     & $add 'Schedule' 'DayOfMonth' 15
     & $add 'Schedule' 'MonthlyWeekOrdinal' 3
+    & $add 'Schedule' 'IntervalHours' 24
     & $add 'Schedule' 'RandomJitterMinutes' 30
-    # 03 - Resiliencia v2.0 (com Checkpoint Journal)
-    & $add 'Resilience' 'Enabled' 1
-    & $add 'Resilience' 'CatchUpIfOff' 1
-    & $add 'Resilience' 'CatchUpMaxAgeDays' 30
-    & $add 'Resilience' 'ResumeOnInterruption' 1
-    & $add 'Resilience' 'UseStepCheckpoints' 1
-    & $add 'Resilience' 'BootDelayMinutes' 5
-    & $add 'Resilience' 'MaxResumeAttempts' 3
-    # 04 - Salvaguardas v2.0
+    & $add 'Schedule' 'CatchUpIfMissed' 1
+    # 4 - Power and network conditions
     & $add 'Safeguards' 'Configured' 1
-    & $add 'Safeguards' 'RequireAcPower' 1
-    & $add 'Safeguards' 'MinBatteryPercent' 40
+    & $add 'Safeguards' 'RequireAcPower' 0
+    & $add 'Safeguards' 'MinBatteryPercent' 20
+    & $add 'Safeguards' 'PauseOnBatterySaver' 0
     & $add 'Safeguards' 'SkipDismOnMeteredNetwork' 1
-    & $add 'Safeguards' 'MinFreeSpaceGB' 2
-    & $add 'Safeguards' 'DeferRepairIfRebootPending' 1
-    & $add 'Safeguards' 'ProcessPriority' 1
-    & $add 'Safeguards' 'MaxCycleMinutes' 240
-    # 05 - Reparo v2.0
-    & $add 'Repair' 'Configured' 1
-    & $add 'Repair' 'ExecutionOrder' 1
-    & $add 'DISM' 'Enabled' 1
-    & $add 'DISM' 'Mode' ([int]$script:DismMode)
-    & $add 'DISM' 'RepairSource' ''
-    & $add 'DISM' 'LimitAccess' 0
-    & $add 'DISM' 'TimeoutMinutes' 120
-    & $add 'SFC' 'Enabled' 1
-    & $add 'SFC' 'Mode' 1
-    & $add 'SFC' 'RetryAfterDism' 1
-    & $add 'SFC' 'TimeoutMinutes' 90
-    # 06 - Limpeza de Disco (itens padrao da ADML v2.0)
-    & $add 'Cleanmgr' 'Enabled' 1
-    foreach ($cb in $AdmlXml.policyDefinitionResources.resources.presentationTable.presentation | Where-Object { $_.id -eq 'WAR_Cleanmgr' } | ForEach-Object { $_.checkBox }) {
-        $checked = [int]($cb.defaultChecked -eq 'true')
-        if ($Part -eq 'Console' -and $cb.refId -in @('UpdateCleanup', 'WindowsDefender')) { $checked = 0 }
-        & $add 'Cleanmgr' $cb.refId $checked
-    }
-    $cleanmgrTimeout = if ($Part -eq 'Console') { 10 } else { 60 }
-    & $add 'Cleanmgr' 'TimeoutMinutes' $cleanmgrTimeout
-    & $add 'ProfileCleanup' 'Enabled' 1
-    & $add 'ProfileCleanup' 'RecycleBinAllUsers' 1
-    & $add 'ProfileCleanup' 'RecycleBinMinAgeDays' 30
-    & $add 'ProfileCleanup' 'UserTempAllProfiles' 1
-    & $add 'ProfileCleanup' 'WindowsTemp' 1
-    & $add 'ProfileCleanup' 'TempMinAgeDays' 7
-    & $add 'ProfileCleanup' 'SoftwareDistributionCache' 0
-    & $add 'ProfileCleanup' 'SoftwareDistributionAgeDays' 30
-    # 07 - Logs
-    & $add 'Logging' 'Configured' 1
-    & $add 'Logging' 'Level' 1
-    & $add 'Logging' 'MaxLogSizeMB' 5
-    & $add 'Logging' 'MaxLogArchives' 4
-    & $add 'Logging' 'WriteEventLog' 1
-    & $add 'Logging' 'ExportSfcCbsLog' 1
-    & $add 'Logging' 'ExportDismLog' 1
-    & $add 'Logging' 'ExportJsonSummary' 1
-    & $add 'Logging' 'CustomLogDirectory' ''
+    # 6 - Disk cleanup: the defaults of the ADML presentation (they match the schema defaults)
+    & $add 'Cleanup' 'Configured' 1
+    $cleanup = $AdmlXml.policyDefinitionResources.resources.presentationTable.presentation | Where-Object { $_.id -eq 'WAR_Cleanup' }
+    if (-not $cleanup) { throw "ADML presentation 'WAR_Cleanup' not found" }
+    foreach ($cb in $cleanup.checkBox) { & $add 'Cleanup' $cb.refId ([int]($cb.defaultChecked -eq 'true')) }
+    foreach ($nb in $cleanup.decimalTextBox) { & $add 'Cleanup' $nb.refId ([int]$nb.defaultValue) }
+    # 7 - Agent self-update: enabled with the defaults (official GitHub releases, weekly on Tuesday at 12:00, delay up to 120 minutes)
+    & $add 'SelfUpdate' 'Enabled' 1
+    & $add 'SelfUpdate' 'Source' ''
+    & $add 'SelfUpdate' 'TargetVersion' ''
+    & $add 'SelfUpdate' 'SignerThumbprint' ''
+    & $add 'SelfUpdate' 'Frequency' 2
+    & $add 'SelfUpdate' 'Hour' 12
+    & $add 'SelfUpdate' 'Minute' 0
+    foreach ($d in 'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday') { & $add 'SelfUpdate' $d ([int]($d -eq 'Tuesday')) }
+    & $add 'SelfUpdate' 'DayOfMonth' 1
+    & $add 'SelfUpdate' 'MonthlyWeekOrdinal' 2
+    & $add 'SelfUpdate' 'IntervalHours' 24
+    & $add 'SelfUpdate' 'RandomJitterMinutes' 120
+    & $add 'SelfUpdate' 'CatchUpIfMissed' 1
+    # Not configured on purpose: Run maintenance now (OnDemand), System repair (Repair) and Uninstall protection.
     return $e
 }
 
@@ -590,9 +567,9 @@ function Save-PolicyDialog {
 }
 
 function Open-Gpedit {
-    <# Opens gpedit.msc and navigates to Computer Configuration > Administrative Templates > WinAutoRepair > $Category by
+    <# Opens gpedit.msc and navigates to Computer Configuration > Administrative Templates > WinAutoRepair by
        double-clicking the folders in the result pane (the scope tree items are not exposed to UI Automation). #>
-    param([string]$Category, [string]$Tag)
+    param([string]$Tag)
     Stop-Apps
     Start-Process mmc.exe -ArgumentList 'gpedit.msc'
     $main = Wait-TopWindow -Name 'Local Group Policy Editor' -TimeoutSec 90
@@ -602,7 +579,7 @@ function Open-Gpedit {
     [void][WarNative]::Focus($hwnd)
     $tree = Wait-Element -Parent $main -ControlType $CT::Tree -TimeoutSec 30
     Set-PaneWidth -Element $tree -Width 430
-    foreach ($name in @('Computer Configuration', 'Administrative Templates', (S 'WAR_Root'), $Category)) {
+    foreach ($name in @('Computer Configuration', 'Administrative Templates', (S 'WAR_Root'))) {
         $list = Wait-Element -Parent $main -Name 'Console Embedded Window Results' -ControlType $CT::List -TimeoutSec 30
         $item = Wait-Element -Parent $list -Name $name -ControlType $CT::ListItem -TimeoutSec 60
         Write-Host "Opening folder '$name'"
@@ -620,11 +597,12 @@ function Open-Gpedit {
 
 function Invoke-GpeditCaptures {
     Write-Step 'Group Policy editor'
+    # Tree: the WinAutoRepair category with its 8 policies ("Enable automatic maintenance" selected).
     try {
-        $main = Open-Gpedit -Category (S 'WAR_Cat_Schedule') -Tag 'schedule-nav'
+        $main = Open-Gpedit -Tag 'tree-nav'
         $hwnd = [IntPtr]$main.Current.NativeWindowHandle
         $list = Wait-Element -Parent $main -Name 'Console Embedded Window Results' -ControlType $CT::List -TimeoutSec 30
-        $item = Wait-Element -Parent $list -Name (S 'WAR_Schedule') -ControlType $CT::ListItem -TimeoutSec 30
+        $item = Wait-Element -Parent $list -Name (S 'WAR_Maintenance') -ControlType $CT::ListItem -TimeoutSec 30
         $sel = Get-Pattern $item ([System.Windows.Automation.SelectionItemPattern]::Pattern)
         if ($sel) { $sel.Select() }
         Set-ListColumnsAuto -List $list -Columns 2
@@ -632,27 +610,27 @@ function Invoke-GpeditCaptures {
         Move-MouseAway
         Start-Sleep -Seconds 2
         Save-Window -Hwnd $hwnd -Name 'gpedit-tree.png'
-        try { Save-PolicyDialog -Main $main -PolicyName (S 'WAR_Schedule') -FileName 'gpedit-schedule.png' -DialogWidth 1100 }
-        catch { Write-Host "gpedit-schedule failed: $_"; Save-FullScreen 'gpedit-schedule-error'; Write-TopWindows 'schedule' }
     }
     catch { Write-Host "gpedit-tree failed: $_"; Save-FullScreen 'gpedit-tree-error'; Write-TopWindows 'gpedit' }
 
-    try {
-        $main = Open-Gpedit -Category (S 'WAR_Cat_Resilience') -Tag 'resilience-nav'
-        Save-PolicyDialog -Main $main -PolicyName (S 'WAR_Resilience') -FileName 'gpedit-resilience.png' -DialogWidth 1120
+    # Policy dialogs: one gpedit session each, so a failure does not affect the next capture.
+    $dialogs = @(
+        @{ Tag = 'cleanup'; Policy = 'WAR_Cleanup'; File = 'gpedit-cleanup.png'; Width = 1180 },
+        @{ Tag = 'schedule'; Policy = 'WAR_Schedule'; File = 'gpedit-schedule.png'; Width = 1100 },
+        @{ Tag = 'selfupdate'; Policy = 'WAR_SelfUpdate'; File = 'gpedit-selfupdate.png'; Width = 1100 }
+    )
+    foreach ($dlg in $dialogs) {
+        try {
+            $main = Open-Gpedit -Tag ("{0}-nav" -f $dlg.Tag)
+            Save-PolicyDialog -Main $main -PolicyName (S $dlg.Policy) -FileName $dlg.File -DialogWidth $dlg.Width
+        }
+        catch { Write-Host ("{0} failed: {1}" -f $dlg.File, $_); Save-FullScreen ("gpedit-{0}-error" -f $dlg.Tag); Write-TopWindows $dlg.Tag }
     }
-    catch { Write-Host "gpedit-resilience failed: $_"; Save-FullScreen 'gpedit-resilience-error'; Write-TopWindows 'resilience' }
-
-    try {
-        $main = Open-Gpedit -Category (S 'WAR_Cat_Cleanup') -Tag 'cleanup-nav'
-        Save-PolicyDialog -Main $main -PolicyName (S 'WAR_Cleanmgr') -FileName 'gpedit-cleanmgr.png' -DialogWidth 1180
-    }
-    catch { Write-Host "gpedit-cleanmgr failed: $_"; Save-FullScreen 'gpedit-cleanmgr-error'; Write-TopWindows 'cleanmgr' }
     Stop-Apps
 }
 
 # ======================================================================================================
-#  Captures: Task Scheduler and Registry Editor
+#  Captures: Windows Services and Registry Editor
 # ======================================================================================================
 function Invoke-ServicesCapture {
     Write-Step 'Windows Services (services.msc)'
@@ -775,16 +753,16 @@ function Wait-File {
 }
 
 function Invoke-ConsoleCaptures {
-    Write-Step 'PowerShell console: WinAutoRepair.exe run --force (real Cleanmgr / DISM / SFC)'
+    Write-Step 'PowerShell console: WinAutoRepair.exe run --cleanup-only --force (real disk cleanup)'
     Set-ConsoleLook
     $done = Join-Path $env:TEMP 'war-run.done'
     Remove-Item $done -ErrorAction SilentlyContinue
-    $p = Start-ConsoleCommand -Arguments 'run --force' -DoneFile $done -Cols 140 -Rows 34
+    $p = Start-ConsoleCommand -Arguments 'run --cleanup-only --force' -DoneFile $done -Cols 140 -Rows 34
     Write-Host ("Console pid {0} hwnd {1}" -f $p.Id, $p.MainWindowHandle)
     if ($p.MainWindowHandle -ne [IntPtr]::Zero) { [void][WarNative]::SetWindowPos($p.MainWindowHandle, [IntPtr]::Zero, 20, 20, 0, 0, 0x0001 -bor 0x0040) }
     Save-FullScreen 'console-start'
-    if (-not (Wait-File -Path $done -TimeoutMin 40)) { Write-Host 'Maintenance did not finish in time.' }
-    else { Write-Host ("Maintenance exit code: {0}" -f (Get-Content $done)) }
+    if (-not (Wait-File -Path $done -TimeoutMin 40)) { Write-Host 'The run did not finish in time.' }
+    else { Write-Host ("Run exit code: {0}" -f (Get-Content $done)) }
     Start-Sleep -Seconds 2
     $p.Refresh()
     try { Save-Window -Hwnd $p.MainWindowHandle -Name 'console-run.png' } catch { Write-Host "console-run capture failed: $_"; Save-FullScreen 'console-run-error' }
@@ -809,13 +787,17 @@ function Copy-Logs {
     Copy-Item 'C:\ProgramData\Microsoft\IntuneManagementExtension\Logs\WinAutoRepair*' $logDir -Force -ErrorAction SilentlyContinue
     try { Get-EventLog -LogName Application -Source WinAutoRepair -Newest 30 -ErrorAction Stop | Format-List TimeGenerated, EntryType, EventID, Message | Out-String -Width 300 | Set-Content (Join-Path $logDir 'EventLog.txt') -Encoding UTF8 } catch { }
     & reg.exe query 'HKLM\SOFTWARE\WinAutoRepair' /s | Out-File (Join-Path $logDir 'state-registry.txt') -Encoding utf8
+    $exe = 'C:\Program Files\WinAutoRepair\WinAutoRepair.exe'
+    if (Test-Path -LiteralPath $exe) {
+        try { & $exe policy --json | Out-File (Join-Path $logDir 'policy.json') -Encoding utf8 } catch { Write-Host "policy --json failed: $_" }
+        try { & $exe status | Out-File (Join-Path $logDir 'status.txt') -Encoding utf8 } catch { Write-Host "status failed: $_" }
+    }
     & sc.exe qc WinAutoRepair | Out-File (Join-Path $logDir 'service-qc.txt') -Encoding utf8
 }
 
 # ======================================================================================================
 #  Main
 # ======================================================================================================
-$script:DismMode = 3 # RestoreHealth in both GPO dialog and real console run
 Write-Step "Part: $Part | Repo: $RepoRoot | Out: $OutDir"
 Set-ScreenResolution -W $Width -H $Height
 Save-FullScreen 'desktop-initial'
