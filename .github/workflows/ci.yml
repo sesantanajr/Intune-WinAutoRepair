@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/**']
     paths-ignore: ['docs/**', '*.md']
   pull_request:
     paths-ignore: ['docs/**', '*.md']
@@ -11,19 +11,23 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-and-unit:
     name: Build MSI + C# xUnit & Lint
     runs-on: windows-2025
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: Setup .NET 8 SDK
-        uses: actions/setup-dotnet@v4
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.x'
 
-      - name: Run C# xUnit tests (engine, cleanup, uninstall protection, ADMX/ADML parity)
+      - name: Run C# xUnit tests on .NET Framework 4.8 and .NET 10
         shell: powershell
         run: dotnet test WinAutoRepair.sln -c Release --verbosity normal
 
@@ -33,11 +37,23 @@ jobs:
           & .\tools\Build-Release.ps1 -OutputDirectory .\dist
           Get-Content .\dist\SHA256SUMS.txt | Write-Host
 
-      - name: Build a newer test package (1.1.1) for the self-update end-to-end test
+      - name: Build the next version for the self-update end-to-end test
         shell: powershell
         run: |
-          & .\tools\Build-Release.ps1 -OutputDirectory .\dist-next -Version 1.1.1 -SkipIntuneWin
+          $v = [version][regex]::Match((Get-Content Directory.Build.props -Raw), '<WarVersion>([^<]+)</WarVersion>').Groups[1].Value
+          & .\tools\Build-Release.ps1 -OutputDirectory .\dist-next -Version "$($v.Major).$($v.Minor).$($v.Build + 1)" -SkipIntuneWin
           Get-Content .\dist-next\SHA256SUMS.txt | Write-Host
+
+      - name: Download the published 1.1.0 for the upgrade end-to-end test
+        shell: powershell
+        run: |
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+          $null = New-Item -ItemType Directory -Path .\dist-prev -Force
+          foreach ($f in 'WinAutoRepair.msi', 'SHA256SUMS.txt') {
+            Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/sesantanajr/Intune-WinAutoRepair/releases/download/v1.1.0/$f" -OutFile ".\dist-prev\$f"
+          }
+          $sha = (Get-FileHash .\dist-prev\WinAutoRepair.msi -Algorithm SHA256).Hash.ToLowerInvariant()
+          if (-not (Select-String -Path .\dist-prev\SHA256SUMS.txt -Pattern "^$sha\s+WinAutoRepair\.msi$" -Quiet)) { throw 'The published MSI does not match its SHA256SUMS.txt.' }
 
       - name: Lint PowerShell scripts (PSScriptAnalyzer)
         shell: powershell
@@ -50,26 +66,37 @@ jobs:
           Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
           $r = Invoke-ScriptAnalyzer -Path . -Recurse -Settings ./PSScriptAnalyzerSettings.psd1
           $r | Format-Table RuleName, Severity, ScriptName, Line, Message -AutoSize -Wrap | Out-String -Width 300 | Write-Host
+          foreach ($f in $r) { Write-Host "::warning file=$($f.ScriptName),line=$($f.Line)::$($f.RuleName): $($f.Message)" }
           if (@($r | Where-Object Severity -eq 'Error').Count) { throw 'PSScriptAnalyzer found errors.' }
 
       - name: Upload built packages
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: WinAutoRepair-dist
           path: |
             dist/*
             dist-next/*
+            dist-prev/*
 
   integration:
-    name: End-to-end as SYSTEM (Windows build 26100)
+    name: End-to-end as SYSTEM (${{ matrix.name }})
     needs: build-and-unit
-    runs-on: windows-2025
-    timeout-minutes: 180
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            name: Windows build 26100
+          - os: windows-11-arm
+            name: Windows 11 on Arm
+    continue-on-error: ${{ matrix.os == 'windows-11-arm' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Download built packages
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: WinAutoRepair-dist
           path: .
@@ -84,7 +111,7 @@ jobs:
           Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
           Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
 
-      - name: MSI, cleanup, real DISM/SFC repair, self-update and uninstall protection
+      - name: MSI, upgrade, cleanup, real DISM/SFC repair, self-update and uninstall protection
         shell: powershell
         run: |
           Import-Module Pester -RequiredVersion 5.7.1
@@ -98,6 +125,16 @@ jobs:
           $c.TestResult.OutputPath = "$env:RUNNER_TEMP\war-logs\pester.xml"
           $null = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\war-logs" -Force
           Invoke-Pester -Configuration $c
+
+      - name: Show the end of the agent log
+        if: failure()
+        shell: powershell
+        run: |
+          $log = "$env:ProgramData\Microsoft\IntuneManagementExtension\Logs\WinAutoRepair.log"
+          if (Test-Path $log) {
+            $lines = Get-Content $log -Encoding UTF8 -Tail 80 | ForEach-Object { if ($_ -match '^<!\[LOG\[(.*?)\]LOG\]!><time="([0-9:]+)') { "$($Matches[2]) $($Matches[1])" } }
+            Write-Host ('::error title=WinAutoRepair.log::' + (($lines -join "`n") -replace '%', '%25' -replace "`r?`n", '%0A'))
+          }
 
       - name: Collect diagnostic logs
         if: always()
@@ -115,9 +152,9 @@ jobs:
 
       - name: Upload diagnostic logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: winautorepair-logs
+          name: winautorepair-logs-${{ matrix.os }}
           path: ${{ runner.temp }}/war-logs
 
   unsupported-os:
@@ -126,7 +163,7 @@ jobs:
     runs-on: windows-2022
     steps:
       - name: Download built packages
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: WinAutoRepair-dist
           path: .

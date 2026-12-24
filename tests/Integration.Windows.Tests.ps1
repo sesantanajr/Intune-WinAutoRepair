@@ -1,19 +1,23 @@
 ﻿#requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.5.0'; MaximumVersion = '5.99.99' }
 <#
     End-to-end tests of WinAutoRepair on a real Windows machine (GitHub Actions windows-2025, build 26100,
-    the same servicing base as Windows 11 24H2). Everything that matters runs in the SYSTEM context:
-    the service itself, policy changes to the protected key, and the Intune-style uninstall.
+    the same servicing base as Windows 11 24H2, and Windows 11 on Arm). Everything that matters runs in the SYSTEM
+    context: the service itself, policy changes to the protected key, and the Intune-style uninstall.
 
-      1. MSI: build gate (26100+), silent install, SYSTEM service, delayed start, recovery, English-only ADMX
-      2. Policy: live reload (RegNotifyChangeKeyValue) and a burst of rapid changes
-      3. Disk cleanup as SYSTEM across user profiles: temp, browser caches, crash dumps, WER, recycle bin,
-         thumbnails; recent files, files in use, data behind a junction and browser data outside caches survive
-      4. Audit mode changes nothing
-      5. Real repair: a WRP-protected file is corrupted, the cycle is interrupted during DISM (the Job Object must
+      1. Upgrade: a device with the published 1.1.0 updates itself to this version and keeps its state
+      2. MSI: build gate (26100+), silent install, SYSTEM service, delayed start, recovery, English-only ADMX,
+         and an idle service that uses next to nothing
+      3. Policy: live reload (RegNotifyChangeKeyValue) and a burst of rapid changes
+      4. Disk cleanup as SYSTEM across user profiles: temp, browser caches, crash dumps, WER, recycle bin,
+         thumbnails, long paths; recent files, files in use, excluded folders, data behind a junction and browser
+         data outside caches survive
+      5. Audit mode changes nothing
+      6. A run waits for the user, and a cleanup starts when the drive is short of space
+      7. Real repair: a WRP-protected file is corrupted, the cycle is interrupted during DISM (the Job Object must
          end the tool tree), resumes after the service restarts, and SFC really restores the original file
-      6. Single-cycle guarantee with a console run and a service trigger at the same time
-      7. Self-update 1.1.0 -> 1.1.1 from a local source, with a tampered package rejected first
-      8. Uninstall protection: blocked without or with a wrong password (password never in the MSI log),
+      8. Single-cycle guarantee with a console run and a service trigger at the same time
+      9. Self-update to the next version from a local source, with a tampered package rejected first
+     10. Uninstall protection: blocked without or with a wrong password (password never in the MSI log),
          protected registry key, and the Intune uninstall script run as SYSTEM with the password
 #>
 
@@ -21,6 +25,9 @@ BeforeAll {
     $Root = Split-Path -Parent $PSScriptRoot
     $DistDir = Join-Path $Root 'dist'
     $NextDir = Join-Path $Root 'dist-next'
+    $PrevDir = Join-Path $Root 'dist-prev'
+    $Version = [regex]::Match((Get-Content -LiteralPath (Join-Path $Root 'Directory.Build.props') -Raw), '<WarVersion>([^<]+)</WarVersion>').Groups[1].Value
+    $NextVersion = (Get-Content -LiteralPath (Join-Path $NextDir 'WinAutoRepair-update.json') -Raw | ConvertFrom-Json).version
     $MsiPath = Join-Path $DistDir 'WinAutoRepair.msi'
     $ExePath = Join-Path $env:ProgramFiles 'WinAutoRepair\WinAutoRepair.exe'
     $PolicyKey = 'HKLM:\SOFTWARE\Policies\WinAutoRepair'
@@ -63,6 +70,67 @@ BeforeAll {
             if ($end -and $end -ne $PreviousEnd -and (Get-St 'RunState') -eq 'Idle') { return $true }
         }
         return $false
+    }
+
+    function Get-History {
+        $runs = (& $ExePath history --json | Out-String) | ConvertFrom-Json
+        $runs # one by one: Windows PowerShell passes a converted JSON array on as a single object
+    }
+
+    function Get-AgentProcess {
+        Get-Process -Id (Get-CimInstance Win32_Service -Filter "Name='WinAutoRepair'").ProcessId
+    }
+
+    # CPU time that the service uses during the next seconds, in milliseconds
+    function Measure-AgentCpu {
+        param([int]$Seconds = 30)
+        $p = Get-AgentProcess
+        $before = $p.TotalProcessorTime
+        Start-Sleep -Seconds $Seconds
+        $p.Refresh()
+        [int]($p.TotalProcessorTime - $before).TotalMilliseconds
+    }
+
+    # A result that is also visible as an annotation of the CI run
+    function Write-Result {
+        param([string]$Title, [string]$Text)
+        Write-Host "::notice title=$Title::$Text"
+    }
+
+    # A folder with an MSI and its checksums, as an update source
+    function New-UpdateSource {
+        param([string]$Name, [string]$From)
+        $folder = Join-Path $Work $Name
+        Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue
+        $null = New-Item -ItemType Directory -Path $folder -Force
+        Copy-Item -LiteralPath (Join-Path $From 'WinAutoRepair.msi'), (Join-Path $From 'SHA256SUMS.txt') -Destination $folder
+        $folder
+    }
+
+    function Wait-UpdatedTo {
+        param([string]$To)
+        Wait-Condition -TimeoutSeconds 600 -Predicate {
+            (Test-Path $ExePath) -and (Get-Item $ExePath).VersionInfo.FileVersion -eq "$To.0" -and
+            (Get-Service WinAutoRepair -ErrorAction SilentlyContinue).Status -eq 'Running' -and
+            (Get-St 'SelfUpdateLastResult') -eq 'Updated'
+        } | Should -BeTrue
+        # The service restarts inside the msiexec transaction: wait for Windows Installer to register the new product
+        Wait-Condition -TimeoutSeconds 180 -Predicate { @((New-Object -ComObject WindowsInstaller.Installer).RelatedProducts($UpgradeCode)).Count -eq 1 } | Should -BeTrue
+    }
+
+    function Set-MonthlySchedule {
+        Set-Pol 'Schedule' 'Configured' 1
+        Set-Pol 'Schedule' 'Frequency' 5
+        Set-Pol 'Schedule' 'Hour' 3
+        Set-Pol 'Schedule' 'Minute' 0
+        foreach ($d in 'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Friday', 'Saturday') { Set-Pol 'Schedule' $d 0 }
+        Set-Pol 'Schedule' 'Thursday' 1
+        Set-Pol 'Schedule' 'MonthlyWeekOrdinal' 5
+        Set-Pol 'Schedule' 'RandomJitterMinutes' 0
+    }
+
+    function Clear-Policy {
+        $null = Invoke-AsSystem "Remove-Item -Path '$PolicyKey' -Recurse -Force -ErrorAction SilentlyContinue"
     }
 
     function Start-OnDemand {
@@ -134,11 +202,44 @@ Set-Content -Path '$out.rc' -Value `$rc -Encoding ascii
         (Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" -ArgumentList $Arguments -Wait -PassThru -WindowStyle Hidden).ExitCode
     }
 
-    $null = Invoke-AsSystem "Remove-Item -Path '$PolicyKey' -Recurse -Force -ErrorAction SilentlyContinue"
+    Clear-Policy
 }
 
 AfterAll {
-    $null = Invoke-AsSystem "Remove-Item -Path '$PolicyKey' -Recurse -Force -ErrorAction SilentlyContinue"
+    Clear-Policy
+}
+
+Describe 'Upgrade of a device that runs the published version' {
+    It 'Lets the service of that version update itself to this one, and keeps its state' {
+        Invoke-Msiexec "/i `"$(Join-Path $PrevDir 'WinAutoRepair.msi')`" /qn /norestart INSTALL_LOCAL_ADMX=1" | Should -Be 0
+        [version]((& $ExePath version | Out-String).Trim()) | Should -BeLessThan ([version]$Version)
+        Set-Pol '' 'Enabled' 1
+        Set-MonthlySchedule
+        Wait-Condition -TimeoutSeconds 60 -Predicate { (Get-St 'PolicyEnabled') -eq 1 -and (Get-St 'LastCoveredOccurrenceUtc') } | Should -BeTrue
+        Start-Sleep -Seconds 40
+        $p = Get-AgentProcess
+        Write-Result 'Published version at rest' "CPU $(Measure-AgentCpu 60) ms per minute, private memory $([math]::Round($p.PrivateMemorySize64 / 1MB, 1)) MB"
+        $before = 'FirstStartUtc', 'LastCoveredOccurrenceUtc', 'ScheduleFingerprint' | ForEach-Object { Get-St $_ }
+        $before | Should -Not -Contain $null
+
+        Set-Pol 'SelfUpdate' 'Enabled' 1
+        Set-Pol 'SelfUpdate' 'Source' (New-UpdateSource 'upd-upgrade' $DistDir) 'String'
+        & $ExePath update --now | Out-Null
+        Wait-UpdatedTo $Version
+
+        ('FirstStartUtc', 'LastCoveredOccurrenceUtc', 'ScheduleFingerprint' | ForEach-Object { Get-St $_ }) | Should -Be $before
+        (Get-FileHash 'C:\Windows\PolicyDefinitions\WinAutoRepair.admx').Hash | Should -Be (Get-FileHash (Join-Path $Root 'ADMX\WinAutoRepair.admx')).Hash
+        Start-Sleep -Seconds 45
+        Get-St 'LastRunEndUtc' | Should -BeNullOrEmpty -Because 'an update never starts a run'
+    }
+
+    It 'Uninstalls without a password when the protection is not configured, and leaves no state' {
+        Clear-Policy
+        Invoke-Msiexec "/x $(Get-InstalledProductCode) /qn /norestart" | Should -Be 0
+        Get-Service WinAutoRepair -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        Test-Path $StateKey | Should -BeFalse
+        Test-Path (Split-Path $ExePath) | Should -BeFalse
+    }
 }
 
 Describe 'MSI package and installation' {
@@ -183,14 +284,24 @@ Describe 'MSI package and installation' {
         $rc | Should -Be 0
 
         Test-Path -LiteralPath $ExePath | Should -BeTrue
-        (Get-Item $ExePath).VersionInfo.FileVersion | Should -Be '1.1.0.0'
+        (Get-Item $ExePath).VersionInfo.FileVersion | Should -Be "$Version.0"
         Test-Path 'C:\Windows\PolicyDefinitions\en-US\WinAutoRepair.adml' | Should -BeTrue
         Test-Path 'C:\Windows\PolicyDefinitions\pt-BR\WinAutoRepair.adml' | Should -BeFalse
         (Get-Service WinAutoRepair).Status | Should -Be 'Running'
         (Get-CimInstance Win32_Service -Filter "Name='WinAutoRepair'").StartName | Should -Match 'LocalSystem'
         (& sc.exe qfailure WinAutoRepair | Out-String) | Should -Match 'RESTART'
         (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\WinAutoRepair').DelayedAutostart | Should -Be 1
-        (& $ExePath version | Out-String).Trim() | Should -Be '1.1.0'
+        (& $ExePath version | Out-String).Trim() | Should -Be $Version
+    }
+
+    It 'Rests while it has nothing to do' {
+        Wait-Condition -TimeoutSeconds 60 -Predicate { Get-St 'FirstStartUtc' } | Should -BeTrue
+        (Get-ItemProperty -Path "$StateKey\Session" -ErrorAction SilentlyContinue).Id | Should -Not -BeNullOrEmpty -Because 'it marks this start of Windows'
+        Start-Sleep -Seconds 40
+        $cpu = Measure-AgentCpu 60
+        $p = Get-AgentProcess
+        Write-Result 'This version at rest' "CPU $cpu ms per minute, private memory $([math]::Round($p.PrivateMemorySize64 / 1MB, 1)) MB, working set $([math]::Round($p.WorkingSet64 / 1MB, 1)) MB, $($p.Threads.Count) threads"
+        $cpu | Should -BeLessThan 1000
     }
 }
 
@@ -201,15 +312,9 @@ Describe 'Policy reload' {
         Set-Pol '' 'Enabled' 1
         Set-Pol '' 'OperationMode' 1
         Set-Pol '' 'VerboseLogging' 1
-        Set-Pol 'Schedule' 'Configured' 1
-        Set-Pol 'Schedule' 'Frequency' 5
-        Set-Pol 'Schedule' 'Hour' 3
-        Set-Pol 'Schedule' 'Minute' 0
-        foreach ($d in 'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Friday', 'Saturday') { Set-Pol 'Schedule' $d 0 }
-        Set-Pol 'Schedule' 'Thursday' 1
-        Set-Pol 'Schedule' 'MonthlyWeekOrdinal' 5
-        Set-Pol 'Schedule' 'RandomJitterMinutes' 0
-        Wait-Condition -TimeoutSeconds 15 -Predicate { (Get-St 'PolicyEnabled') -eq 1 -and (Get-St 'LastPolicySyncUtc') -ne $prev } | Should -BeTrue
+        Set-MonthlySchedule
+        # Ten quiet seconds after the last change: a policy that is still being written is never applied by halves
+        Wait-Condition -TimeoutSeconds 45 -Predicate { (Get-St 'PolicyEnabled') -eq 1 -and (Get-St 'LastPolicySyncUtc') -ne $prev } | Should -BeTrue
         Get-LogText | Should -Match 'Policy applied \(maintenance enabled, mode Full'
         $st = (& $ExePath status --json | Out-String) | ConvertFrom-Json
         $st.schedule | Should -Be 'Monthly (last Thu) at 03:00'
@@ -222,7 +327,7 @@ Describe 'Policy reload' {
         }
         Set-Pol '' 'Enabled' 0
         Set-Pol '' 'OperationMode' 3
-        Wait-Condition -TimeoutSeconds 20 -Predicate { (Get-St 'PolicyEnabled') -eq 0 } | Should -BeTrue
+        Wait-Condition -TimeoutSeconds 45 -Predicate { (Get-St 'PolicyEnabled') -eq 0 } | Should -BeTrue
         Start-Sleep -Seconds 3
         (Get-Service WinAutoRepair).Status | Should -Be 'Running'
         $pol = (& $ExePath policy --json | Out-String) | ConvertFrom-Json
@@ -260,11 +365,24 @@ Describe 'Disk cleanup as SYSTEM across user profiles' {
             Thumbs       = New-AgedFile "$L\Microsoft\Windows\Explorer\thumbcache_256.db" 400000 0
             Shader       = New-AgedFile "$L\D3DSCache\a1\shader.bin" 150000
         }
+        # Folders are removed only when they are old themselves
+        foreach ($d in (Split-Path $Old.UserTempDeep), (Split-Path (Split-Path $Old.UserTempDeep))) {
+            $i = Get-Item -LiteralPath $d; $i.CreationTime = $i.LastWriteTime = (Get-Date).AddDays(-10)
+        }
+        # A file whose path is longer than 260 characters: made in a short place, then its folder moves
+        $LongParent = "$L\Temp\war-long-$('p' * 60)"
+        $null = New-AgedFile "C:\WarLong\$('a' * 80)\$('b' * 80)\deep.tmp" 120000
+        Move-Item -LiteralPath 'C:\WarLong' -Destination $LongParent
+        $NewFolder = (New-Item -ItemType Directory -Path "$L\Temp\new-folder-of-an-installer" -Force).FullName
+        Set-Pol 'Cleanup' 'Configured' 1
+        Set-Pol 'Cleanup' 'ExcludedPaths' '%LOCALAPPDATA%\Temp\Vendor App;%ProgramData%\Microsoft\Windows\WER\ReportArchive\Keep_*' 'String'
         $Keep = @{
-            Recent    = New-AgedFile "$L\Temp\in-progress-download.part" 1000 0
-            Bookmarks = New-AgedFile "$L\Microsoft\Edge\User Data\Default\Bookmarks" 1000
-            Cookies   = New-AgedFile "$L\Google\Chrome\User Data\Profile 1\Network\Cookies" 1000
-            Locked    = New-AgedFile "$L\Temp\locked.tmp" 1000
+            Recent      = New-AgedFile "$L\Temp\in-progress-download.part" 1000 0
+            Bookmarks   = New-AgedFile "$L\Microsoft\Edge\User Data\Default\Bookmarks" 1000
+            Cookies     = New-AgedFile "$L\Google\Chrome\User Data\Profile 1\Network\Cookies" 1000
+            Locked      = New-AgedFile "$L\Temp\locked.tmp" 1000
+            Excluded    = New-AgedFile "$L\Temp\Vendor App\license.dat" 1000
+            ExcludedWer = New-AgedFile "$env:ProgramData\Microsoft\Windows\WER\ReportArchive\Keep_war\Report.wer" 1000
         }
         $null = & cmd.exe /c mklink /J "$L\Temp\junction-to-precious" 'C:\WarPrecious'
 
@@ -305,7 +423,9 @@ Describe 'Disk cleanup as SYSTEM across user profiles' {
         Write-Host "    Summary: $summary"
 
         foreach ($k in $Old.Keys) { Test-Path -LiteralPath $Old[$k] | Should -BeFalse -Because "$k must be cleaned" }
-        Test-Path -LiteralPath (Split-Path $Old.UserTempDeep) | Should -BeFalse -Because 'emptied sub-folders are removed'
+        Test-Path -LiteralPath (Split-Path $Old.UserTempDeep) | Should -BeFalse -Because 'emptied old sub-folders are removed'
+        Move-Item -LiteralPath $LongParent -Destination 'C:\WarLong'
+        @(Get-ChildItem -LiteralPath 'C:\WarLong' -Recurse -File).Count | Should -Be 0 -Because 'long paths are cleaned too'
         Test-Path -LiteralPath $OldI | Should -BeFalse
         Test-Path -LiteralPath $OldR | Should -BeFalse
         [long](Get-St 'LastRunFreedBytes') | Should -BeGreaterThan 3MB
@@ -316,16 +436,21 @@ Describe 'Disk cleanup as SYSTEM across user profiles' {
         Test-Path -LiteralPath $Precious | Should -BeTrue
         Test-Path -LiteralPath $NewI | Should -BeTrue
         Test-Path -LiteralPath $NewR | Should -BeTrue
+        Test-Path -LiteralPath $NewFolder | Should -BeTrue
     }
 
     It 'Drives the Disk Cleanup handlers of the enabled groups only, and writes logs, JSON and events' {
         $vc = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches'
         (Get-ItemProperty "$vc\Temporary Files").StateFlags4242 | Should -Be 2
+        (Get-ItemProperty "$vc\Windows Error Reporting Files").StateFlags4242 | Should -BeNullOrEmpty -Because 'it works in an excluded folder'
         (Get-ItemProperty "$vc\Previous Installations" -ErrorAction SilentlyContinue).StateFlags4242 | Should -BeNullOrEmpty
         (Get-ItemProperty "$vc\Device Driver Packages" -ErrorAction SilentlyContinue).StateFlags4242 | Should -BeNullOrEmpty
 
         $json = Get-Content (Join-Path $LogDir 'WinAutoRepair-Summary.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-        $json.schemaVersion | Should -Be '1.0'
+        $json.schemaVersion | Should -Be '1.1'
+        @($json.history).Count | Should -Be 2
+        @(Get-History)[0].startedUtc | Should -Be $json.lastRun.startedUtc
+        @(Get-History)[1].mode | Should -Be 'AuditOnly'
         $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
         $json.osVersion | Should -Be ('{0}.{1}.{2}.{3}' -f $cv.CurrentMajorVersionNumber, $cv.CurrentMinorVersionNumber, $cv.CurrentBuildNumber, $cv.UBR)
         ($json.lastRun.steps | Where-Object stepId -eq 'FileCleanup').detail | Should -Match 'profile'
@@ -334,8 +459,50 @@ Describe 'Disk cleanup as SYSTEM across user profiles' {
     }
 }
 
+Describe 'Runs that wait and runs that start by themselves' {
+    It 'Waits while a user is signed in, at rest, and starts when nothing holds it back any more' {
+        $signedIn = [bool]((& quser.exe 2>$null) -match '\bActive\b')
+        $prevEnd = Get-St 'LastRunEndUtc'
+        Set-Pol 'UserActivity' 'MaxWaitHours' 0
+        Set-Pol 'UserActivity' 'Enabled' 1
+        Start-OnDemand -Scope 3 -Token 'ci-user-1' -Bypass 0
+        if ($signedIn) {
+            Wait-Condition -TimeoutSeconds 60 -Predicate { (Get-St 'LastDeferredReason') -match 'somebody is using the device' } | Should -BeTrue
+            $cpu = Measure-AgentCpu 60
+            Write-Result 'Service while a run waits' "CPU $cpu ms per minute"
+            $cpu | Should -BeLessThan 1500
+            Get-St 'LastRunEndUtc' | Should -Be $prevEnd
+        }
+        else { Write-Result 'Wait for the user' 'nobody is signed in on this machine, so the run starts at once' }
+        Set-Pol 'UserActivity' 'Enabled' 0
+        Wait-RunEnd -PreviousEnd $prevEnd -TimeoutMinutes 30 | Should -BeTrue
+        Get-St 'LastDeferredReason' | Should -BeNullOrEmpty
+    }
+
+    It 'Cleans up when the drive is short of space, reports that it still is, and keeps the last maintenance result' {
+        $threshold = [int][math]::Ceiling((Get-PSDrive C).Free / 1GB) + 20
+        if ($threshold -gt 500) { Set-ItResult -Inconclusive -Because 'the drive has more free space than the policy can ask for'; return }
+        $names = 'LastRunResult', 'LastRunReason', 'LastRunStartUtc', 'LastRunEndUtc', 'LastSuccessUtc'
+        $before = $names | ForEach-Object { Get-St $_ }
+        Remove-ItemProperty -Path $StateKey -Name 'LastCleanupUtc' # as if the last cleanup was long ago
+        Set-Pol 'LowDiskSpace' 'FreeSpaceThresholdGB' $threshold
+        Set-Pol 'LowDiskSpace' 'MinIntervalHours' 1
+        Set-Pol 'LowDiskSpace' 'Enabled' 1
+        Wait-Condition -TimeoutSeconds 1200 -Predicate { @(Get-History)[0].reason -eq 'LowDiskSpace' } | Should -BeTrue
+        $run = @(Get-History)[0]
+        $run.result | Should -Be 'Warning'
+        $run.summary | Should -Match 'StillLow'
+        ($names | ForEach-Object { Get-St $_ }) | Should -Be $before
+        Start-Sleep -Seconds 45
+        @(Get-History | Where-Object reason -eq 'LowDiskSpace').Count | Should -Be 1 -Because 'it cleans once per interval'
+        Set-Pol 'LowDiskSpace' 'Enabled' 0
+    }
+}
+
 Describe 'Real repair with DISM and SFC, interrupted and resumed' {
     BeforeAll {
+        Set-Pol 'Repair' 'Configured' 1
+        Set-Pol 'Repair' 'CheckFileSystem' 1
         $Target = Join-Path $env:SystemRoot 'System32\tree.com'
         $OriginalHash = (Get-FileHash -LiteralPath $Target -Algorithm SHA256).Hash
         $PendingAtStart = (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') -or
@@ -351,6 +518,10 @@ Describe 'Real repair with DISM and SFC, interrupted and resumed' {
         $CorruptHash = (Get-FileHash -LiteralPath $Target -Algorithm SHA256).Hash
     }
 
+    AfterAll {
+        Set-Pol 'Repair' 'CheckFileSystem' 0
+    }
+
     It 'Corrupted the protected file for the test' {
         $CorruptHash | Should -Not -Be $OriginalHash
     }
@@ -359,10 +530,13 @@ Describe 'Real repair with DISM and SFC, interrupted and resumed' {
         if ($PendingAtStart) { Set-ItResult -Inconclusive -Because 'the runner image has a restart pending'; return }
         $prevEnd = Get-St 'LastRunEndUtc'
         Start-OnDemand -Scope 2 -Token 'ci-repair-1'
-        Wait-Condition -TimeoutSeconds 300 -Predicate { (Get-St 'CurrentStep') -eq 'DISM_RestoreHealth' -and (Get-Process dism -ErrorAction SilentlyContinue) } | Should -BeTrue
+        # chkdsk /scan runs before it
+        Wait-Condition -TimeoutSeconds 1800 -Predicate { (Get-St 'CurrentStep') -eq 'DISM_RestoreHealth' -and (Get-Process dism -ErrorAction SilentlyContinue) } | Should -BeTrue
         Start-Sleep -Seconds 20
+        (& powercfg.exe /requests | Out-String) | Should -Match 'WinAutoRepair maintenance is running'
 
         Stop-Service -Name WinAutoRepair -Force
+        (& powercfg.exe /requests | Out-String) | Should -Not -Match 'WinAutoRepair maintenance is running'
         Wait-Condition -TimeoutSeconds 30 -Predicate { -not (Get-Process dism, DismHost -ErrorAction SilentlyContinue) } | Should -BeTrue
         Get-St 'RunState' | Should -Be 'Interrupted'
         Get-St 'LastRunEndUtc' | Should -Be $prevEnd
@@ -379,11 +553,18 @@ Describe 'Real repair with DISM and SFC, interrupted and resumed' {
         Write-Host "    Summary: $summary"
         Get-St 'LastRunReason' | Should -Be 'Resume'
         Get-St 'LastRunResult' | Should -BeIn @('Success', 'Warning')
+        $summary | Should -Match 'chkdsk /scan\)=(Success|Warning)'
         $summary | Should -Match 'DISM RestoreHealth=Success'
         $summary | Should -Match 'SFC /scannow=\w+/Repaired'
         (Get-FileHash -LiteralPath $Target -Algorithm SHA256).Hash | Should -Be $OriginalHash
         (Get-Content (Join-Path $LogDir 'WinAutoRepair-SFC.log') -Raw) | Should -Match 'tree\.com'
         (Get-Item (Join-Path $LogDir 'WinAutoRepair-DISM.log')).Length | Should -BeGreaterThan 1KB
+
+        # The service started for this run, so its CPU time is the work of the agent itself
+        $json = Get-Content (Join-Path $LogDir 'WinAutoRepair-Summary.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+        $p = Get-AgentProcess
+        $steps = ($json.lastRun.steps | ForEach-Object { "$($_.stepId) $($_.durationSec) s" }) -join ', '
+        Write-Result 'Where the time of a repair goes' "run $($json.lastRun.durationSec) s ($steps); CPU of the agent itself $([math]::Round($p.TotalProcessorTime.TotalSeconds, 1)) s, private memory $([math]::Round($p.PrivateMemorySize64 / 1MB, 1)) MB"
     }
 }
 
@@ -411,14 +592,8 @@ Describe 'One cycle at a time' {
 
 Describe 'Agent self-update from a local source' {
     BeforeAll {
-        $Good = Join-Path $Work 'upd-good'
-        $Bad = Join-Path $Work 'upd-bad'
-        foreach ($d in @($Good, $Bad)) {
-            Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue
-            $null = New-Item -ItemType Directory -Path $d -Force
-            Copy-Item -LiteralPath (Join-Path $NextDir 'WinAutoRepair.msi') -Destination $d
-        }
-        Copy-Item -LiteralPath (Join-Path $NextDir 'SHA256SUMS.txt') -Destination $Good
+        $Good = New-UpdateSource 'upd-good' $NextDir
+        $Bad = New-UpdateSource 'upd-bad' $NextDir
         Set-Content -LiteralPath (Join-Path $Bad 'SHA256SUMS.txt') -Value (('0' * 64) + '  WinAutoRepair.msi') -Encoding ascii
         Set-Pol 'SelfUpdate' 'Enabled' 1
     }
@@ -431,22 +606,18 @@ Describe 'Agent self-update from a local source' {
         (Get-Service WinAutoRepair).Status | Should -Be 'Running'
     }
 
-    It 'Finds 1.1.1, installs it silently from the SYSTEM service and confirms it after the restart' {
+    It 'Finds the next version, installs it silently from the SYSTEM service and confirms it after the restart' {
         Set-Pol 'SelfUpdate' 'Source' $Good 'String'
         $raw = & $ExePath update --check --json | Out-String
         $LASTEXITCODE | Should -Be 10
-        ($raw | ConvertFrom-Json).availableVersion | Should -Be '1.1.1'
+        ($raw | ConvertFrom-Json).availableVersion | Should -Be $NextVersion
 
         & $ExePath update --now | Out-Null
-        Wait-Condition -TimeoutSeconds 600 -Predicate {
-            (Test-Path $ExePath) -and (Get-Item $ExePath).VersionInfo.FileVersion -eq '1.1.1.0' -and
-            (Get-Service WinAutoRepair -ErrorAction SilentlyContinue).Status -eq 'Running' -and
-            (Get-St 'SelfUpdateLastResult') -eq 'Updated'
-        } | Should -BeTrue
-        (& $ExePath version | Out-String).Trim() | Should -Be '1.1.1'
+        Wait-UpdatedTo $NextVersion
+        (& $ExePath version | Out-String).Trim() | Should -Be $NextVersion
         Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'WinAutoRepair'; Id = 1031 } -MaxEvents 1 | Should -Not -BeNullOrEmpty
-        # The service restarts inside the msiexec transaction: wait for Windows Installer to register the new product
-        Wait-Condition -TimeoutSeconds 180 -Predicate { @((New-Object -ComObject WindowsInstaller.Installer).RelatedProducts($UpgradeCode)).Count -eq 1 } | Should -BeTrue
+        @(Get-History).Count | Should -BeGreaterThan 5 -Because 'the history survives an update'
+        Get-LogText | Should -Not -Match 'Unhandled error'
     }
 }
 
@@ -472,6 +643,19 @@ New-ItemProperty -Path `$k -Name Password -Value '$hash' -PropertyType String -F
         { Set-ItemProperty -Path "$PolicyKey\UninstallProtection" -Name Enabled -Value 0 -ErrorAction Stop } | Should -Throw
         ((& $ExePath status --json | Out-String) | ConvertFrom-Json).uninstallProtection | Should -BeTrue
         (& $ExePath policy --json | Out-String) | Should -Not -Match '[0-9a-f]{64}'
+    }
+
+    It 'Reports the protection as unknown to a caller who may not read it, and restores the access of Administrators' {
+        Stop-Service -Name WinAutoRepair -Force
+        $null = Invoke-AsSystem @"
+`$acl = New-Object Security.AccessControl.RegistrySecurity
+`$acl.SetSecurityDescriptorSddlForm('O:SYG:SYD:P(A;;KA;;;SY)')
+Set-Acl -Path '$PolicyKey\UninstallProtection' -AclObject `$acl
+"@
+        ((& $ExePath status --json | Out-String) | ConvertFrom-Json).uninstallProtection | Should -BeNullOrEmpty
+        (& $ExePath status | Out-String) | Should -Match 'Uninstall protection\s+: Unknown'
+        Start-Service -Name WinAutoRepair
+        Wait-Condition -TimeoutSeconds 60 -Predicate { ((& $ExePath status --json | Out-String) | ConvertFrom-Json).uninstallProtection } | Should -BeTrue
     }
 
     It 'Blocks msiexec /x without a password and with a wrong one, never logging the password' {
