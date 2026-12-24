@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Security;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Win32;
@@ -275,6 +276,8 @@ namespace WinAutoRepair.Core
         private string _secret = string.Empty;
 
         public bool Enabled { get; set; }
+        /// <summary>False when the caller may not read this policy. Its values are then unknown, not off.</summary>
+        public bool Readable { get; set; } = true;
         public bool PasswordConfigured => _secret.Length > 0;
         public bool PasswordIsHash => _secret.StartsWith(WarConstants.PasswordHashPrefix, StringComparison.OrdinalIgnoreCase);
         /// <summary>"sha256:" without a SHA-256 hash behind it: the protection stays on and no password opens it.</summary>
@@ -384,11 +387,15 @@ namespace WinAutoRepair.Core
     public interface IPolicyValueProvider
     {
         object GetValue(string relativeSubKey, string valueName);
+
+        /// <summary>True when the caller may not read the key, so its values are unknown rather than not configured.</summary>
+        bool IsDenied(string relativeSubKey);
     }
 
     public sealed class DictionaryPolicyValueProvider : IPolicyValueProvider
     {
         private readonly Dictionary<string, object> _values = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _denied = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         public void Set(string relativeSubKey, string valueName, object value)
         {
@@ -401,6 +408,10 @@ namespace WinAutoRepair.Core
         {
             return _values.TryGetValue(NormalizeKey(relativeSubKey, valueName), out object val) ? val : null;
         }
+
+        public void Deny(string relativeSubKey) => _denied.Add(relativeSubKey);
+
+        public bool IsDenied(string relativeSubKey) => _denied.Contains(relativeSubKey);
 
         private static string NormalizeKey(string sub, string name)
         {
@@ -427,6 +438,20 @@ namespace WinAutoRepair.Core
             catch
             {
                 return null;
+            }
+        }
+
+        public bool IsDenied(string relativeSubKey)
+        {
+            try
+            {
+                using (RegistryKey hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+                using (hklm.OpenSubKey(WarConstants.PolicyRootKey + "\\" + relativeSubKey, writable: false))
+                    return false;
+            }
+            catch (Exception ex)
+            {
+                return ex is SecurityException || ex is UnauthorizedAccessException;
             }
         }
     }
@@ -624,6 +649,7 @@ namespace WinAutoRepair.Core
             }
 
             // Uninstall protection
+            p.UninstallProtection.Readable = !provider.IsDenied(WarConstants.UninstallProtectionKey);
             p.UninstallProtection.Enabled = ReadBool(provider, WarConstants.UninstallProtectionKey, "Enabled", false);
             if (p.UninstallProtection.Enabled)
                 p.UninstallProtection.SetSecret(ReadString(provider, WarConstants.UninstallProtectionKey, "Password", ""));

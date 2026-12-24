@@ -6,7 +6,6 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.ServiceProcess;
-using System.Text;
 using System.Threading;
 
 namespace WinAutoRepair.Core
@@ -53,7 +52,8 @@ namespace WinAutoRepair.Core
         public string SystemDriveFree { get; set; }
         public string LowDiskSpaceCleanup { get; set; }
         public string LastCleanup { get; set; }
-        public bool UninstallProtection { get; set; }
+        /// <summary>Null when the caller may not read that policy.</summary>
+        public bool? UninstallProtection { get; set; }
         public string LogDirectory { get; set; }
         public string MainLogFile { get; set; }
         public string SummaryJsonFile { get; set; }
@@ -219,8 +219,7 @@ namespace WinAutoRepair.Core
                 _log.Write("Resilience", $"The previous cycle {why}. Marking it as failed to avoid a loop.", WarLogSeverity.Error);
                 _log.WriteEvent(1002, $"WinAutoRepair: the previous maintenance cycle {why}.", EventLogEntryType.Error);
 
-                _state.SetString("LastRunResult", restarted ? "Interrupted" : "Failed");
-                _state.SetString("LastRunSummary", $"Maintenance {why}.");
+                RecordLostRun(restarted ? "Interrupted" : "Failed", $"Maintenance {why}.");
                 _state.SetUtcDate("LastRunEndUtc", utcNow);
                 _coverage.Advance(_state.GetUtcDate("ActiveOccurrenceUtc"));
                 CycleCheckpoint.Clear(_state);
@@ -348,8 +347,45 @@ namespace WinAutoRepair.Core
             string what = "The cleanup for low disk space " + (restarted ? "was cut by a restart." : "ended unexpectedly without a system restart.");
             _log.Write("Resilience", what, restarted ? WarLogSeverity.Warning : WarLogSeverity.Error);
             if (!restarted) _log.WriteEvent(1002, "WinAutoRepair: " + what, EventLogEntryType.Error);
+            RecordLostRun(restarted ? "Interrupted" : "Failed", what);
             CycleCheckpoint.Clear(_state);
             _state.SetString("RunState", "Idle");
+        }
+
+        /// <summary>Records a run that nobody could finish: what is known about it is in the state store.</summary>
+        private void RecordLostRun(string result, string summary)
+        {
+            DateTime now = _inspector.UtcNow;
+            List<StepExecutionResult> finished = CycleCheckpoint.Load(_state);
+            RecordRun(new RunRecord
+            {
+                StartedUtc = _state.GetUtcDate("ActiveStartedUtc") ?? now,
+                EndedUtc = now,
+                Reason = _state.GetString("ActiveReason", "-"),
+                Mode = ((AgentOperationMode)_state.GetInt("ActiveMode", (int)AgentOperationMode.Full)).ToString(),
+                Result = result,
+                FreedBytes = finished.Sum(s => s.FreedBytes),
+                RestartRequired = finished.Any(s => s.RebootRequired),
+                Summary = summary
+            });
+        }
+
+        /// <summary>Adds the run to the history and makes it the last run that "status" and the Intune scripts show.</summary>
+        private void RecordRun(RunRecord run)
+        {
+            // A cleanup between two maintenance runs must not hide that the last repair failed
+            if (run.Reason != PendingCyclePlan.LowDiskSpace)
+            {
+                _state.SetUtcDate("LastRunStartUtc", run.StartedUtc);
+                _state.SetString("LastRunResult", run.Result);
+                _state.SetString("LastRunReason", run.Reason);
+                _state.SetString("LastRunSummary", run.Summary);
+                _state.SetLong("LastRunFreedBytes", run.FreedBytes);
+                _state.SetInt("LastRunRebootRequired", run.RestartRequired ? 1 : 0);
+                if (run.Result == "Success" || run.Result == "Warning")
+                    _state.SetUtcDate("LastSuccessUtc", run.EndedUtc);
+            }
+            RunHistory.Add(_state, run);
         }
 
         /// <summary>Runs a cycle. Returns 0 (also when it could not start), 1 when it failed or 1223 when it was cancelled.</summary>
@@ -374,7 +410,8 @@ namespace WinAutoRepair.Core
                 }
                 else
                 {
-                    try { acquired = globalMutex.WaitOne(0); }
+                    // The service holds it for an instant whenever it looks whether another process runs a cycle
+                    try { acquired = globalMutex.WaitOne(plan.FromConsole ? 2000 : 0); }
                     catch (AbandonedMutexException) { acquired = true; }
                 }
 
@@ -565,8 +602,7 @@ namespace WinAutoRepair.Core
                 if (serviceShutdownCt.IsCancellationRequested && plan.FromConsole)
                 {
                     string stepName = _state.GetString("CurrentStep", "cycle");
-                    _state.SetString("LastRunResult", "Cancelled");
-                    _state.SetString("LastRunSummary", $"Cancelled from the console during '{stepName}'.");
+                    RecordLostRun("Cancelled", $"Cancelled from the console during '{stepName}'.");
                     _state.SetUtcDate("LastRunEndUtc", _inspector.UtcNow);
                     CycleCheckpoint.Clear(_state);
                     _state.SetInt("ResumeAttempts", 0);
@@ -618,20 +654,17 @@ namespace WinAutoRepair.Core
             bool rebootRequired = steps.Any(s => s.RebootRequired) ||
                                   (!deferredRepair && pendingRebootAfter.Contains("CBS") && !pendingRebootBefore.Contains("CBS"));
 
-            // A cleanup between two maintenance runs must not hide that the last repair failed
-            bool isMaintenance = plan.Reason != PendingCyclePlan.LowDiskSpace;
-            if (isMaintenance)
+            RecordRun(new RunRecord
             {
-                _state.SetUtcDate("LastRunStartUtc", startUtc);
-                _state.SetString("LastRunResult", overall);
-                _state.SetString("LastRunReason", plan.Reason);
-                _state.SetString("LastRunSummary", summary);
-                _state.SetLong("LastRunFreedBytes", totalFreed);
-                _state.SetInt("LastRunRebootRequired", rebootRequired ? 1 : 0);
-                if (overall != "Failed")
-                    _state.SetUtcDate("LastSuccessUtc", endUtc);
-            }
-
+                StartedUtc = startUtc,
+                EndedUtc = endUtc,
+                Reason = plan.Reason,
+                Mode = plan.EffectiveMode.ToString(),
+                Result = overall,
+                FreedBytes = totalFreed,
+                RestartRequired = rebootRequired,
+                Summary = summary
+            });
             CycleCheckpoint.Clear(_state);
             _state.SetInt("ResumeAttempts", 0);
 
@@ -651,7 +684,7 @@ namespace WinAutoRepair.Core
             if (rebootRequired)
                 _log.WriteEvent(1004, "WinAutoRepair: a restart is required to finish the repair. The agent never restarts the device; use your Intune restart policy or ask the user.", EventLogEntryType.Warning);
 
-            if (isMaintenance)
+            if (plan.Reason != PendingCyclePlan.LowDiskSpace)
             {
                 ExportSummaryJson(policy, plan, steps, startUtc, endUtc, totalDuration, overall, summary, totalFreed, rebootRequired);
                 _state.SetUtcDate("LastRunEndUtc", endUtc);
@@ -887,7 +920,7 @@ namespace WinAutoRepair.Core
 
                 var payload = new Dictionary<string, object>
                 {
-                    ["schemaVersion"] = "1.0",
+                    ["schemaVersion"] = "1.1",
                     ["generatedUtc"] = FormatUtils.ToIsoUtc(endUtc),
                     ["computerName"] = _inspector.MachineName,
                     ["osVersion"] = _inspector.OsVersion,
@@ -907,15 +940,11 @@ namespace WinAutoRepair.Core
                         ["rebootRequired"] = rebootRequired,
                         ["steps"] = stepList
                     },
+                    ["history"] = RunHistory.Load(_state),
                     ["status"] = BuildSummaryStatus(policy, endUtc)
                 };
 
-                string json = SimpleJson.Serialize(payload, indented: true);
-                string target = Path.Combine(_log.LogDirectory, WarConstants.SummaryJsonFileName);
-                string tmp = target + ".tmp";
-                File.WriteAllText(tmp, json, new UTF8Encoding(false));
-                if (File.Exists(target)) File.Delete(target);
-                File.Move(tmp, target);
+                AtomicFile.WriteAllText(Path.Combine(_log.LogDirectory, WarConstants.SummaryJsonFileName), SimpleJson.Serialize(payload, indented: true));
             }
             catch (Exception ex)
             {
@@ -969,7 +998,7 @@ namespace WinAutoRepair.Core
                 SystemDriveFree = free < 0 ? "-" : FormatUtils.FormatBytes(free),
                 LowDiskSpaceCleanup = low.Enabled ? $"Below {low.FreeSpaceThresholdGB} GB free, at most every {low.MinIntervalHours} h" : "Off",
                 LastCleanup = fmtLocal(_state.GetUtcDate("LastCleanupUtc")),
-                UninstallProtection = policy.UninstallProtection.IsActive,
+                UninstallProtection = policy.UninstallProtection.Readable ? policy.UninstallProtection.IsActive : (bool?)null,
                 LogDirectory = _log.LogDirectory,
                 MainLogFile = _log.MainLogPath,
                 SummaryJsonFile = Path.Combine(_log.LogDirectory, WarConstants.SummaryJsonFileName)

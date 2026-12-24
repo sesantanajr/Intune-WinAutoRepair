@@ -265,7 +265,12 @@ namespace WinAutoRepair.Core
                     try { Marshal.ReleaseComObject(installer); } catch { }
                 }
             }
-            try { return Process.GetProcessesByName("TiWorker").Length > 0; }
+            try
+            {
+                Process[] workers = Process.GetProcessesByName("TiWorker");
+                foreach (Process worker in workers) worker.Dispose();
+                return workers.Length > 0;
+            }
             catch { return false; }
         }
     }

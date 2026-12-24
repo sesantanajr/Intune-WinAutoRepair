@@ -6,10 +6,10 @@ using System.Text;
 namespace WinAutoRepair.Core
 {
     /// <summary>
-    /// Minimal JSON reader (RFC 8259) with no external dependencies, compatible with .NET Framework 4.8 and .NET 8+.
+    /// Minimal JSON reader (RFC 8259) without external dependencies: .NET Framework 4.8 has none of its own.
     /// Objects become Dictionary&lt;string, object&gt; (case-insensitive keys), arrays become List&lt;object&gt;,
     /// numbers become double, and true/false/null become bool/null.
-    /// Used to read the GitHub Releases API and update manifests.
+    /// Reads the GitHub Releases API, update manifests and what the agent keeps in its own state.
     /// </summary>
     public static class MiniJson
     {

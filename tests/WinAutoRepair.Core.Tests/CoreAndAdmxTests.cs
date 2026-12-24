@@ -404,7 +404,7 @@ namespace WinAutoRepair.Core.Tests
                 byte[] jsonBytes = File.ReadAllBytes(summaryJson);
                 Assert.Equal((byte)'{', jsonBytes[0]);
                 using JsonDocument doc = JsonDocument.Parse(jsonBytes);
-                Assert.Equal("1.0", doc.RootElement.GetProperty("schemaVersion").GetString());
+                Assert.Equal("1.1", doc.RootElement.GetProperty("schemaVersion").GetString());
                 Assert.Equal("10.0.26100.2894", doc.RootElement.GetProperty("osVersion").GetString());
                 JsonElement status = doc.RootElement.GetProperty("status");
                 Assert.True(status.GetProperty("selfUpdateEnabled").GetBoolean());

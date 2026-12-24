@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Security.Principal;
@@ -42,6 +43,9 @@ namespace WinAutoRepair.Agent
 
                 case "status":
                     return RunStatusCommand(asJson: jsonFlag);
+
+                case "history":
+                    return RunHistoryCommand(asJson: jsonFlag);
 
                 case "policy":
                     return RunPolicyCommand(asJson: jsonFlag);
@@ -142,7 +146,7 @@ namespace WinAutoRepair.Agent
             Console.WriteLine($"  Free space              : {report.SystemDriveFree}");
             Console.WriteLine($"  Low disk space cleanup  : {report.LowDiskSpaceCleanup}");
             Console.WriteLine($"  Last cleanup            : {report.LastCleanup}");
-            Console.WriteLine($"  Uninstall protection    : {(report.UninstallProtection ? "On" : "Off")}");
+            Console.WriteLine($"  Uninstall protection    : {(report.UninstallProtection.HasValue ? report.UninstallProtection.Value ? "On" : "Off" : "Unknown (open an elevated prompt to see it)")}");
             Console.WriteLine($"  Log (CMTrace)           : {report.MainLogFile}");
             Console.WriteLine($"  JSON summary            : {report.SummaryJsonFile}");
             Console.WriteLine(line);
@@ -164,6 +168,27 @@ namespace WinAutoRepair.Agent
             return 0;
         }
 
+        private static int RunHistoryCommand(bool asJson)
+        {
+            List<RunRecord> runs = RunHistory.Load(new RegistryStateStore());
+            if (asJson)
+            {
+                Console.WriteLine(SimpleJson.Serialize(runs, indented: true));
+                return 0;
+            }
+
+            Console.WriteLine($"WinAutoRepair - last runs on this device, newest first ({runs.Count})");
+            Console.WriteLine(new string('-', 72));
+            foreach (RunRecord run in runs)
+            {
+                Console.WriteLine($"  {run.StartedUtc.ToLocalTime():yyyy-MM-dd HH:mm}  {run.Result,-11} {FormatUtils.FormatDuration(run.EndedUtc - run.StartedUtc),-9} " +
+                                  $"{run.Reason}, {run.Mode}, {FormatUtils.FormatBytes(run.FreedBytes)} freed{(run.RestartRequired ? ", restart required" : "")}");
+                Console.WriteLine($"      {run.Summary}");
+            }
+            if (runs.Count == 0) Console.WriteLine("  Nothing ran yet.");
+            return 0;
+        }
+
         private static int RunPolicyCommand(bool asJson)
         {
             // The uninstall password is never part of the serialized policy (only Enabled/IsActive flags).
@@ -174,6 +199,11 @@ namespace WinAutoRepair.Agent
                 Console.WriteLine(new string('-', 72));
             }
             Console.WriteLine(SimpleJson.Serialize(policy, indented: true));
+            if (!asJson)
+            {
+                foreach (string warning in policy.Warnings) Console.WriteLine("WARNING: " + warning);
+                if (!policy.UninstallProtection.Readable) Console.WriteLine("The uninstall protection is readable only from an elevated prompt.");
+            }
             return 0;
         }
 
@@ -394,10 +424,12 @@ namespace WinAutoRepair.Agent
             Console.WriteLine();
             Console.WriteLine("Commands:");
             Console.WriteLine("  status [--json]       Service state, schedule, last run, self-update and log paths.");
-            Console.WriteLine("  policy [--json]       Effective policy read from HKLM\\SOFTWARE\\Policies\\WinAutoRepair.");
+            Console.WriteLine("  history [--json]      The last 10 runs with their results.");
+            Console.WriteLine("  policy [--json]       Effective policy read from HKLM\\SOFTWARE\\Policies\\WinAutoRepair, and warnings");
+            Console.WriteLine("                        about settings that have no effect.");
             Console.WriteLine("  trigger               Ask the service (SYSTEM) to start a cycle now.");
             Console.WriteLine("  run [--force]         Run maintenance in this console (Administrator). --force ignores the");
-            Console.WriteLine("                        enable policy and power conditions. Also: --audit | --repair-only |");
+            Console.WriteLine("                        enable policy and the power conditions. Also: --audit | --repair-only |");
             Console.WriteLine("                        --cleanup-only | --verbose");
             Console.WriteLine("  update [--check]      Check the update source, download and validate the MSI without installing.");
             Console.WriteLine("                        Exit code: 0 = up to date, 10 = update available, 1 = failure. --json.");
