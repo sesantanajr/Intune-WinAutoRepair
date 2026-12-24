@@ -196,6 +196,8 @@ namespace WinAutoRepair.Core
         public bool Enabled { get; set; }
         public int FreeSpaceThresholdGB { get; set; } = 10;
         public int MinIntervalHours { get; set; } = 24;
+
+        internal bool IsBelowThreshold(long freeBytes) => freeBytes < FreeSpaceThresholdGB * 1024L * 1024L * 1024L;
     }
 
     // Agent self-update

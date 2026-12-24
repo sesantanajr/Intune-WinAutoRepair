@@ -33,6 +33,7 @@ namespace WinAutoRepair.Core
         string CurrentBootId { get; }
         PowerSnapshot GetPowerStatus();
         bool IsMeteredNetwork();
+        /// <summary>Free bytes on the system drive, or -1 when Windows does not say.</summary>
         long GetSystemDriveFreeBytes();
         IReadOnlyList<string> GetPendingRebootReasons();
         /// <summary>True while somebody is signed in with an unlocked session, at the device or through Remote Desktop.</summary>
@@ -202,11 +203,11 @@ namespace WinAutoRepair.Core
             try
             {
                 var di = new DriveInfo(SystemPaths.SystemDrive);
-                return di.IsReady ? di.AvailableFreeSpace : 0L;
+                return di.IsReady ? di.AvailableFreeSpace : -1L;
             }
             catch
             {
-                return 0L;
+                return -1L;
             }
         }
 

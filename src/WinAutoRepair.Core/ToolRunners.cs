@@ -86,14 +86,14 @@ namespace WinAutoRepair.Core
             bool componentCleanup = operation == ToolCommand.ComponentCleanup;
             string args = ToolCommand.Dism(policy, operation, Path.Combine(_log.LogDirectory, WarConstants.DismLogFileName));
             int timeout = ToolOutcome.DismTimeoutMinutes(operation);
-            long freeBefore = componentCleanup ? _inspector.GetSystemDriveFreeBytes() : 0;
+            long freeBefore = _inspector.GetSystemDriveFreeBytes();
             long cbsOffset = CurrentLength(CbsLogPath);
 
             _log.Write("DISM", $"Running: dism.exe {args} (timeout {timeout} min)");
             ProcessRunResult r = ProcessRunner.Run(SystemPaths.Exe("dism.exe"), args, timeout, ct);
             LogToolLines("DISM", r.OutputLines);
 
-            long freed = componentCleanup ? Math.Max(0L, _inspector.GetSystemDriveFreeBytes() - freeBefore) : 0;
+            long freed = componentCleanup ? FreedSince(freeBefore) : 0;
             return Report("DISM", ToolOutcome.Dism(operation, r, restore ? ReadCbsLines(cbsOffset, "Corruption:") : null, freed));
         }
 
@@ -217,6 +217,12 @@ namespace WinAutoRepair.Core
             return step;
         }
 
+        private long FreedSince(long before)
+        {
+            long now = _inspector.GetSystemDriveFreeBytes();
+            return before < 0 || now < before ? 0 : now - before;
+        }
+
         // ------------------------------------------------------------------------------------------ cleanmgr
         public StepExecutionResult RunCleanmgr(EffectivePolicy policy, CancellationToken ct)
         {
@@ -257,7 +263,7 @@ namespace WinAutoRepair.Core
             long before = _inspector.GetSystemDriveFreeBytes();
             ProcessRunResult r = ProcessRunner.Run(exe, "/sagerun:" + WarConstants.SageSetNumber.ToString(CultureInfo.InvariantCulture),
                 EngineDefaults.CleanmgrTimeoutMinutes, ct);
-            step.FreedBytes = Math.Max(0L, _inspector.GetSystemDriveFreeBytes() - before);
+            step.FreedBytes = FreedSince(before);
             step.ExitCode = r.ExitCode;
             step.Duration = r.Duration;
 

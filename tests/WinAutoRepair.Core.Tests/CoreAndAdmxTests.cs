@@ -45,6 +45,7 @@ namespace WinAutoRepair.Core.Tests
         public List<string> Calls { get; } = new List<string>();
         public Func<string, CancellationToken, StepExecutionResult> OnDism { get; set; }
         public Func<bool, CancellationToken, StepExecutionResult> OnSfc { get; set; }
+        public Action OnFileCleanup { get; set; }
 
         public StepExecutionResult RunDism(EffectivePolicy policy, string operation, CancellationToken ct)
         {
@@ -69,6 +70,7 @@ namespace WinAutoRepair.Core.Tests
         public StepExecutionResult RunFileCleanup(EffectivePolicy policy, bool dryRun, CancellationToken ct)
         {
             Calls.Add(dryRun ? "FileCleanup:DryRun" : "FileCleanup");
+            OnFileCleanup?.Invoke();
             return new StepExecutionResult { DisplayName = "Disk cleanup", Status = "Success", FreedBytes = 120 * 1024 * 1024L };
         }
 

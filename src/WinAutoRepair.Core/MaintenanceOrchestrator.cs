@@ -13,7 +13,9 @@ namespace WinAutoRepair.Core
 {
     public sealed class PendingCyclePlan
     {
-        public string Reason { get; set; } // Scheduled, CatchUp, Resume, OnDemand, DeferredReboot, Manual, ServiceTrigger
+        internal const string LowDiskSpace = "LowDiskSpace";
+
+        public string Reason { get; set; } // Scheduled, CatchUp, Resume, OnDemand, DeferredReboot, Manual, ServiceTrigger, LowDiskSpace
         public AgentOperationMode EffectiveMode { get; set; } = AgentOperationMode.Full;
         public DateTime? ScheduledOccurrenceUtc { get; set; }
         public string OnDemandToken { get; set; }
@@ -48,6 +50,9 @@ namespace WinAutoRepair.Core
         public string LastPolicySync { get; set; }
         public string LastDeferredReason { get; set; }
         public string PendingSystemReboot { get; set; }
+        public string SystemDriveFree { get; set; }
+        public string LowDiskSpaceCleanup { get; set; }
+        public string LastCleanup { get; set; }
         public bool UninstallProtection { get; set; }
         public string LogDirectory { get; set; }
         public string MainLogFile { get; set; }
@@ -178,6 +183,12 @@ namespace WinAutoRepair.Core
                                  RestartedSince(_state.GetString("ActiveBootId", ""), _state.GetUtcDate("ActiveStartedUtc"));
                 int attempts = _state.GetInt("ResumeAttempts", 0);
 
+                if (_state.GetString("ActiveReason", "") == PendingCyclePlan.LowDiskSpace)
+                {
+                    ForgetLowDiskSpaceCleanup(restarted);
+                    return null;
+                }
+
                 if (restarted && attempts < EngineDefaults.MaxResumeAttempts)
                 {
                     if (!IsBootGraceElapsed(out TimeSpan remaining))
@@ -256,10 +267,17 @@ namespace WinAutoRepair.Core
                 };
             }
 
-            // 5) Schedule and catch-up of occurrences missed while the device was off
+            // 5) Schedule and catch-up, 6) a system drive without space
+            return EvaluateSchedule(policy) ?? EvaluateLowDiskSpace(policy);
+        }
+
+        /// <summary>The occurrence that is due, also one that was missed while the device was off.</summary>
+        private PendingCyclePlan EvaluateSchedule(EffectivePolicy policy)
+        {
             if (!policy.Agent.Enabled)
                 return null;
 
+            DateTime utcNow = _inspector.UtcNow;
             PendingOccurrence occurrence = _coverage.GetPending(policy.Schedule);
             if (occurrence == null || utcNow < occurrence.DueUtc)
                 return null;
@@ -295,6 +313,40 @@ namespace WinAutoRepair.Core
                 EffectiveMode = policy.Agent.OperationMode,
                 ScheduledOccurrenceUtc = occurrence.Utc
             };
+        }
+
+        /// <summary>
+        /// A cleanup between two maintenance runs. The interval counts from the last cleanup of any kind: another one right
+        /// after it would find nothing.
+        /// </summary>
+        private PendingCyclePlan EvaluateLowDiskSpace(EffectivePolicy policy)
+        {
+            LowDiskSpacePolicy low = policy.LowDiskSpace;
+            if (!low.Enabled || policy.Agent.OperationMode == AgentOperationMode.AuditOnly || policy.Cleanup.EnabledGroups().Count == 0)
+                return null;
+
+            long free = _inspector.GetSystemDriveFreeBytes();
+            if (free < 0 || !low.IsBelowThreshold(free)) return null;
+
+            DateTime now = _inspector.UtcNow;
+            DateTime? last = _state.GetUtcDate("LastCleanupUtc");
+            bool tooSoon = last.HasValue && last.Value <= now && now - last.Value < TimeSpan.FromHours(low.MinIntervalHours);
+            if (tooSoon || !IsBootGraceElapsed(out _)) return null;
+
+            return new PendingCyclePlan { Reason = PendingCyclePlan.LowDiskSpace, EffectiveMode = AgentOperationMode.CleanupOnly };
+        }
+
+        /// <summary>
+        /// The agent or Windows went down during such a cleanup. It is not resumed: if the drive is still full, another one
+        /// starts after the interval of the policy, so it can never bring the device down again and again.
+        /// </summary>
+        private void ForgetLowDiskSpaceCleanup(bool restarted)
+        {
+            string what = "The cleanup for low disk space " + (restarted ? "was cut by a restart." : "ended unexpectedly without a system restart.");
+            _log.Write("Resilience", what, restarted ? WarLogSeverity.Warning : WarLogSeverity.Error);
+            if (!restarted) _log.WriteEvent(1002, "WinAutoRepair: " + what, EventLogEntryType.Error);
+            CycleCheckpoint.Clear(_state);
+            _state.SetString("RunState", "Idle");
         }
 
         /// <summary>Runs a cycle. Returns 0 (also when it could not start), 1 when it failed or 1223 when it was cancelled.</summary>
@@ -445,6 +497,7 @@ namespace WinAutoRepair.Core
                 bool doCleanup = plan.EffectiveMode == AgentOperationMode.Full || plan.EffectiveMode == AgentOperationMode.CleanupOnly || audit;
                 bool doRepair = plan.EffectiveMode != AgentOperationMode.CleanupOnly;
                 bool anyCleanup = policy.Cleanup.EnabledGroups().Count > 0;
+                if (doCleanup && anyCleanup && !audit) _state.SetUtcDate("LastCleanupUtc", startUtc);
 
                 // ---- 1. Disk cleanup (first, so DISM has room to work)
                 if (doCleanup && anyCleanup && !ct.IsCancellationRequested)
@@ -491,6 +544,18 @@ namespace WinAutoRepair.Core
                         if (sxs != null && sxs.Status != "Failed" && sxs.Status != "Interrupted")
                             _state.SetUtcDate("LastWinSxSCleanupUtc", _inspector.UtcNow);
                     }
+                }
+
+                if (plan.Reason == PendingCyclePlan.LowDiskSpace && !ct.IsCancellationRequested)
+                    steps.Add(CheckFreeSpace(policy.LowDiskSpace));
+
+                if (serviceShutdownCt.IsCancellationRequested && plan.Reason == PendingCyclePlan.LowDiskSpace)
+                {
+                    CycleCheckpoint.Clear(_state);
+                    _state.DeleteValue("LastCleanupUtc");
+                    _state.SetString("RunState", "Idle");
+                    _log.Write("Engine", "The cleanup for low disk space was cut by a shutdown or service stop. It starts again if the space is still low.", WarLogSeverity.Warning);
+                    return 0;
                 }
 
                 if (serviceShutdownCt.IsCancellationRequested && plan.FromConsole)
@@ -549,14 +614,19 @@ namespace WinAutoRepair.Core
             bool rebootRequired = steps.Any(s => s.RebootRequired) ||
                                   (!deferredRepair && pendingRebootAfter.Contains("CBS") && !pendingRebootBefore.Contains("CBS"));
 
-            _state.SetUtcDate("LastRunStartUtc", startUtc);
-            _state.SetString("LastRunResult", overall);
-            _state.SetString("LastRunReason", plan.Reason);
-            _state.SetString("LastRunSummary", summary);
-            _state.SetLong("LastRunFreedBytes", totalFreed);
-            _state.SetInt("LastRunRebootRequired", rebootRequired ? 1 : 0);
-            if (overall != "Failed")
-                _state.SetUtcDate("LastSuccessUtc", endUtc);
+            // A cleanup between two maintenance runs must not hide that the last repair failed
+            bool isMaintenance = plan.Reason != PendingCyclePlan.LowDiskSpace;
+            if (isMaintenance)
+            {
+                _state.SetUtcDate("LastRunStartUtc", startUtc);
+                _state.SetString("LastRunResult", overall);
+                _state.SetString("LastRunReason", plan.Reason);
+                _state.SetString("LastRunSummary", summary);
+                _state.SetLong("LastRunFreedBytes", totalFreed);
+                _state.SetInt("LastRunRebootRequired", rebootRequired ? 1 : 0);
+                if (overall != "Failed")
+                    _state.SetUtcDate("LastSuccessUtc", endUtc);
+            }
 
             CycleCheckpoint.Clear(_state);
             _state.SetInt("ResumeAttempts", 0);
@@ -577,13 +647,33 @@ namespace WinAutoRepair.Core
             if (rebootRequired)
                 _log.WriteEvent(1004, "WinAutoRepair: a restart is required to finish the repair. The agent never restarts the device; use your Intune restart policy or ask the user.", EventLogEntryType.Warning);
 
-            ExportSummaryJson(policy, plan, steps, startUtc, endUtc, totalDuration, overall, summary, totalFreed, rebootRequired);
+            if (isMaintenance)
+            {
+                ExportSummaryJson(policy, plan, steps, startUtc, endUtc, totalDuration, overall, summary, totalFreed, rebootRequired);
+                _state.SetUtcDate("LastRunEndUtc", endUtc);
+            }
 
             // Completion flag written last, after files and events
-            _state.SetUtcDate("LastRunEndUtc", endUtc);
             _state.SetString("RunState", "Idle");
 
             return overall == "Failed" ? 1 : 0;
+        }
+
+        private StepExecutionResult CheckFreeSpace(LowDiskSpacePolicy low)
+        {
+            long free = _inspector.GetSystemDriveFreeBytes();
+            bool stillLow = low.IsBelowThreshold(free);
+            var step = new StepExecutionResult
+            {
+                StepId = "FreeSpaceCheck",
+                DisplayName = "Free space on the system drive",
+                Status = stillLow ? "Warning" : "Success",
+                HealthCode = stillLow ? "StillLow" : "Enough",
+                Detail = $"{FormatUtils.FormatBytes(free)} free after the cleanup; the threshold is {low.FreeSpaceThresholdGB} GB." +
+                         (stillLow ? " Something else is using the space." : "")
+            };
+            _log.Write("Engine", $"{step.DisplayName}: {step.Detail}", stillLow ? WarLogSeverity.Warning : WarLogSeverity.Info);
+            return step;
         }
 
         private void RunRepair(
@@ -623,7 +713,7 @@ namespace WinAutoRepair.Core
 
             long freeBytes = _inspector.GetSystemDriveFreeBytes();
             long minBytes = EngineDefaults.MinFreeSpaceForRepairMB * 1024L * 1024L;
-            if (!plan.BypassSafeguards && freeBytes > 0 && freeBytes < minBytes)
+            if (!plan.BypassSafeguards && freeBytes >= 0 && freeBytes < minBytes)
             {
                 string msg = $"Not enough free space on the system drive for a repair ({FormatUtils.FormatBytes(freeBytes)} free; {EngineDefaults.MinFreeSpaceForRepairMB} MB needed).";
                 _log.Write("Engine", msg, WarLogSeverity.Error);
@@ -837,6 +927,8 @@ namespace WinAutoRepair.Core
 
             DateTime? nextLocal = policy.Agent.Enabled ? _coverage.GetNextStartLocal(policy.Schedule) : null;
             long freed = _state.GetLong("LastRunFreedBytes", 0);
+            long free = _inspector.GetSystemDriveFreeBytes();
+            LowDiskSpacePolicy low = policy.LowDiskSpace;
             DateTime? endUtc = overrideLastEndUtc ?? _state.GetUtcDate("LastRunEndUtc");
 
             return new AgentStatusReport
@@ -863,6 +955,9 @@ namespace WinAutoRepair.Core
                 LastPolicySync = fmtLocal(_state.GetUtcDate("LastPolicySyncUtc")),
                 LastDeferredReason = _state.GetString("LastDeferredReason", "-"),
                 PendingSystemReboot = string.Join(", ", _inspector.GetPendingRebootReasons()),
+                SystemDriveFree = free < 0 ? "-" : FormatUtils.FormatBytes(free),
+                LowDiskSpaceCleanup = low.Enabled ? $"Below {low.FreeSpaceThresholdGB} GB free, at most every {low.MinIntervalHours} h" : "Off",
+                LastCleanup = fmtLocal(_state.GetUtcDate("LastCleanupUtc")),
                 UninstallProtection = policy.UninstallProtection.IsActive,
                 LogDirectory = _log.LogDirectory,
                 MainLogFile = _log.MainLogPath,
