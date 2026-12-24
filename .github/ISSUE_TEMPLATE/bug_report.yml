@@ -13,7 +13,7 @@ body:
     attributes:
       label: Agent version
       description: Output of `WinAutoRepair.exe version`.
-      placeholder: 1.1.0
+      placeholder: 1.2.0
     validations:
       required: true
   - type: input

@@ -20,7 +20,7 @@
 .NOTES
     https://github.com/sesantanajr/Intune-WinAutoRepair
 #>
-$RequiredVersion = [version]'1.1.0.0'
+$RequiredVersion = [version]'1.2.0.0'
 
 try {
     $programFiles = if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles }

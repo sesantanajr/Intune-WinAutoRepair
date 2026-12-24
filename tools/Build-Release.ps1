@@ -21,7 +21,7 @@
 .EXAMPLE
     .\tools\Build-Release.ps1
 .EXAMPLE
-    .\tools\Build-Release.ps1 -Version 1.1.1 -OutputDirectory .\dist-next -SkipIntuneWin
+    .\tools\Build-Release.ps1 -Version 1.2.1 -OutputDirectory .\dist-next -SkipIntuneWin
 #>
 [CmdletBinding()]
 param(

@@ -4,7 +4,7 @@
     Build-Release.ps1 -Version x.y.z overrides it (/p:WarVersion=x.y.z) to build test packages.
   -->
   <PropertyGroup>
-    <WarVersion>1.1.0</WarVersion>
+    <WarVersion>1.2.0</WarVersion>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(MSBuildProjectExtension)' == '.csproj'">
