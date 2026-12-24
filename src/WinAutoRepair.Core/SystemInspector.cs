@@ -136,26 +136,18 @@ namespace WinAutoRepair.Core
 
         public DateTime BootTimeUtc => DateTime.UtcNow - Uptime;
 
-        /// <summary>
-        /// Boot session identifier. Uses the kernel boot counter (PrefetchParameters\BootId, incremented on every
-        /// boot) and falls back to a 5-minute bucket of the boot time.
-        /// </summary>
+        /// <summary>Changes with every restart. Without access to the registry it is the boot time in steps of five minutes.</summary>
         public string CurrentBootId
         {
             get
             {
                 if (IsWindows)
                 {
-                    try
+                    using (RegistryKey hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
                     {
-                        using (RegistryKey hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
-                        using (RegistryKey k = hklm.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters"))
-                        {
-                            object v = k?.GetValue("BootId");
-                            if (v is int id) return "B" + id.ToString(CultureInfo.InvariantCulture);
-                        }
+                        string id = BootSession.GetId(hklm, WarConstants.BootSessionKey);
+                        if (id != null) return id;
                     }
-                    catch { }
                 }
                 long epochSec = (long)(BootTimeUtc - new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
                 return "T" + (epochSec / 300).ToString(CultureInfo.InvariantCulture);

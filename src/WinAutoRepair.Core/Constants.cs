@@ -30,6 +30,7 @@ namespace WinAutoRepair.Core
 
         public const string PolicyRootKey = @"SOFTWARE\Policies\WinAutoRepair";
         public const string StateRootKey = @"SOFTWARE\WinAutoRepair";
+        public const string BootSessionKey = StateRootKey + @"\Session";
         public const string VolumeCachesKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches";
 
         public const string DefaultImeLogsDir = @"C:\ProgramData\Microsoft\IntuneManagementExtension\Logs";
