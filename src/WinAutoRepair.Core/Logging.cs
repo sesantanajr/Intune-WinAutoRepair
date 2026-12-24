@@ -67,6 +67,7 @@ namespace WinAutoRepair.Core
 
     public sealed class CmTraceLogger : IWarLogger
     {
+        private const long MaxLogBytes = WarConstants.MaxLogSizeMB * 1024L * 1024L;
         private static readonly UTF8Encoding Utf8WithBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: true);
         private static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
         private readonly object _sync = new object();
@@ -122,7 +123,7 @@ namespace WinAutoRepair.Core
 
                 LogDirectory = targetDir;
                 if (!readOnly)
-                    RotateIfNeeded();
+                    RemoveOldLogs();
             }
         }
 
@@ -181,37 +182,41 @@ namespace WinAutoRepair.Core
                 cmType,
                 Thread.CurrentThread.ManagedThreadId);
 
-            lock (_sync)
+            lock (_sync) Append(line);
+        }
+
+        private void Append(string line)
+        {
+            byte[] payload = Utf8NoBom.GetBytes(line + Environment.NewLine);
+            for (int attempt = 0; attempt < 15; attempt++)
             {
-                RotateIfNeeded();
-                string path = MainLogPath;
-                for (int attempt = 0; attempt < 15; attempt++)
+                try
                 {
-                    try
+                    // One writer at a time, because the service and a console command use the same file. Viewers can read it.
+                    using (var fs = new FileStream(MainLogPath, FileMode.OpenOrCreate, FileAccess.Write, FileShare.Read | FileShare.Delete))
                     {
-                        Directory.CreateDirectory(LogDirectory);
-                        bool exists = File.Exists(path);
-                        using (var fs = new FileStream(path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite))
+                        if (fs.Length >= MaxLogBytes && TryArchive()) continue;
+                        if (fs.Length == 0)
                         {
-                            if (!exists && fs.Length == 0)
-                            {
-                                byte[] bom = Utf8WithBom.GetPreamble();
-                                fs.Write(bom, 0, bom.Length);
-                            }
-                            fs.Seek(0, SeekOrigin.End);
-                            byte[] payload = Utf8NoBom.GetBytes(line + Environment.NewLine);
-                            fs.Write(payload, 0, payload.Length);
+                            byte[] bom = Utf8WithBom.GetPreamble();
+                            fs.Write(bom, 0, bom.Length);
                         }
-                        break;
+                        fs.Seek(0, SeekOrigin.End);
+                        fs.Write(payload, 0, payload.Length);
                     }
-                    catch (IOException)
-                    {
-                        Thread.Sleep(25 + attempt * 10);
-                    }
-                    catch
-                    {
-                        break;
-                    }
+                    return;
+                }
+                catch (DirectoryNotFoundException)
+                {
+                    try { Directory.CreateDirectory(LogDirectory); } catch { return; }
+                }
+                catch (IOException)
+                {
+                    Thread.Sleep(5 + attempt * 10);
+                }
+                catch
+                {
+                    return;
                 }
             }
         }
@@ -236,57 +241,48 @@ namespace WinAutoRepair.Core
             }
         }
 
-        private void RotateIfNeeded()
+        /// <summary>Called with the log open for writing, so no other process can archive it at the same time.</summary>
+        private bool TryArchive()
         {
             try
             {
-                string path = MainLogPath;
-                var fi = new FileInfo(path);
-                long maxBytes = WarConstants.MaxLogSizeMB * 1024L * 1024L;
-                if (fi.Exists && fi.Length >= maxBytes)
+                File.Move(MainLogPath, Path.Combine(LogDirectory, $"WinAutoRepair-{DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)}.log"));
+            }
+            catch
+            {
+                return false; // a viewer keeps it open: the log grows until the next try
+            }
+            RemoveOldLogs();
+            return true;
+        }
+
+        private void RemoveOldLogs()
+        {
+            try
+            {
+                foreach (FileInfo old in new DirectoryInfo(LogDirectory).GetFiles("WinAutoRepair-????????-??????.log")
+                             .OrderByDescending(f => f.Name, StringComparer.Ordinal).Skip(WarConstants.MaxLogArchives))
                 {
-                    string archiveName = string.Format(
-                        CultureInfo.InvariantCulture,
-                        "WinAutoRepair-{0:yyyyMMdd-HHmmss}.log",
-                        DateTime.Now);
-                    string archivePath = Path.Combine(LogDirectory, archiveName);
-                    if (File.Exists(archivePath)) File.Delete(archivePath);
-                    File.Move(path, archivePath);
+                    try { old.Delete(); } catch { }
                 }
 
-                if (Directory.Exists(LogDirectory))
+                // The DISM and SFC logs keep one older file (.lo_)
+                foreach (string name in new[] { WarConstants.DismLogFileName, WarConstants.SfcLogFileName })
                 {
-                    var archives = new DirectoryInfo(LogDirectory)
-                        .GetFiles("WinAutoRepair-????????-??????.log")
-                        .OrderByDescending(f => f.Name)
-                        .ToList();
-
-                    int keep = WarConstants.MaxLogArchives;
-                    for (int i = keep; i < archives.Count; i++)
+                    var log = new FileInfo(Path.Combine(LogDirectory, name));
+                    if (!log.Exists || log.Length < MaxLogBytes * 2) continue;
+                    string older = Path.ChangeExtension(log.FullName, ".lo_");
+                    try
                     {
-                        try { archives[i].Delete(); } catch { }
+                        File.Delete(older);
+                        log.MoveTo(older);
                     }
-
-                    // Simple rotation (.lo_) of the DISM/SFC logs when they exceed 2x MaxLogSizeMB
-                    foreach (string aux in new[] { WarConstants.DismLogFileName, WarConstants.SfcLogFileName })
-                    {
-                        var auxInfo = new FileInfo(Path.Combine(LogDirectory, aux));
-                        if (auxInfo.Exists && auxInfo.Length >= maxBytes * 2)
-                        {
-                            string bak = Path.ChangeExtension(auxInfo.FullName, ".lo_");
-                            try
-                            {
-                                if (File.Exists(bak)) File.Delete(bak);
-                                auxInfo.MoveTo(bak);
-                            }
-                            catch { }
-                        }
-                    }
+                    catch { }
                 }
             }
             catch
             {
-                // Best effort rotation
+                // Best effort
             }
         }
     }
