@@ -74,7 +74,7 @@ namespace WinAutoRepair.Core
         private readonly bool _useGlobalMutex;
         private readonly OccurrenceCoverage _coverage;
 
-        private DateTime _lastWakeUtc;
+        private long _lastWakeTicks; // uptime of the last wake-up; 0 = none since the restart
 
         public MaintenanceOrchestrator(
             IStateStore state,
@@ -89,7 +89,6 @@ namespace WinAutoRepair.Core
             _log = log;
             _useGlobalMutex = useGlobalMutex;
             _coverage = new OccurrenceCoverage(state, inspector, "LastCoveredOccurrenceUtc", "LastCoveredOccurrenceOffsetMinutes");
-            _lastWakeUtc = inspector.BootTimeUtc;
         }
 
         /// <summary>Adds the self-update fields to the status block of WinAutoRepair-Summary.json.</summary>
@@ -97,7 +96,7 @@ namespace WinAutoRepair.Core
 
         public void NotifySystemWakeOrResume()
         {
-            _lastWakeUtc = _inspector.UtcNow;
+            Volatile.Write(ref _lastWakeTicks, _inspector.Uptime.Ticks);
             _log.Write("Service", "Power event (resume from sleep, hibernation or Fast Startup).", WarLogSeverity.Verbose);
         }
 
@@ -156,13 +155,8 @@ namespace WinAutoRepair.Core
             if (string.Equals(runState, "Running", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(runState, "Interrupted", StringComparison.OrdinalIgnoreCase))
             {
-                DateTime? activeStarted = _state.GetUtcDate("ActiveStartedUtc");
-                string activeBootId = _state.GetString("ActiveBootId", "");
-                bool interruptedByShutdown = string.Equals(runState, "Interrupted", StringComparison.OrdinalIgnoreCase);
-                bool bootChanged = (!string.IsNullOrEmpty(activeBootId) && !string.Equals(activeBootId, _inspector.CurrentBootId, StringComparison.Ordinal))
-                                   || (activeStarted.HasValue && _inspector.BootTimeUtc > activeStarted.Value.AddMinutes(1));
-
-                bool restarted = interruptedByShutdown || bootChanged;
+                bool restarted = string.Equals(runState, "Interrupted", StringComparison.OrdinalIgnoreCase) ||
+                                 RestartedSince(_state.GetString("ActiveBootId", ""), _state.GetUtcDate("ActiveStartedUtc"));
                 int attempts = _state.GetInt("ResumeAttempts", 0);
 
                 if (restarted && attempts < EngineDefaults.MaxResumeAttempts)
@@ -196,7 +190,7 @@ namespace WinAutoRepair.Core
                 _state.SetString("LastRunSummary", $"Maintenance {why}.");
                 _state.SetUtcDate("LastRunEndUtc", utcNow);
                 _coverage.Advance(_state.GetUtcDate("ActiveOccurrenceUtc"));
-                _state.ClearActiveCheckpoint();
+                CycleCheckpoint.Clear(_state);
                 _state.SetInt("ResumeAttempts", 0);
                 _state.SetString("RunState", "Idle");
                 return null;
@@ -204,7 +198,7 @@ namespace WinAutoRepair.Core
 
             // 2) Repair deferred by a pending restart: run it as soon as the device has restarted
             DateTime? deferredSince = _state.GetUtcDate("DeferredRepairSinceUtc");
-            if (deferredSince.HasValue && _inspector.BootTimeUtc > deferredSince.Value)
+            if (deferredSince.HasValue && RestartedSince(_state.GetString("DeferredRepairBootId", ""), deferredSince))
             {
                 if (!IsBootGraceElapsed(out _))
                     return null;
@@ -340,13 +334,15 @@ namespace WinAutoRepair.Core
 
             if (!plan.IsResume)
             {
-                _state.ClearActiveCheckpoint();
+                CycleCheckpoint.Clear(_state);
                 _state.SetInt("ResumeAttempts", 0);
             }
             else
             {
                 _state.SetInt("ResumeAttempts", plan.ResumeAttemptNumber);
             }
+
+            List<StepExecutionResult> finished = plan.IsResume ? LoadFinishedSteps() : new List<StepExecutionResult>();
 
             _state.SetString("RunState", "Running");
             _state.SetUtcDate("ActiveStartedUtc", startUtc);
@@ -365,13 +361,10 @@ namespace WinAutoRepair.Core
             if (plan.Reason == "DeferredReboot")
             {
                 _state.DeleteValue("DeferredRepairSinceUtc");
+                _state.DeleteValue("DeferredRepairBootId");
                 _state.DeleteValue("DeferredOccurrenceUtc");
             }
             _state.DeleteValue("LastDeferredReason");
-
-            HashSet<string> completed = plan.IsResume
-                ? _state.GetCompletedSteps()
-                : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             string resumeTag = plan.IsResume ? $" | resume attempt {plan.ResumeAttemptNumber}/{EngineDefaults.MaxResumeAttempts}" : "";
             _log.Write("Engine", $"==== WinAutoRepair {WarConstants.Version} maintenance started | reason: {plan.Reason} | mode: {plan.EffectiveMode}{resumeTag} ====");
@@ -405,15 +398,15 @@ namespace WinAutoRepair.Core
                     }
                     else
                     {
-                        Checkpointed("FileCleanup", completed, steps, () => _tools.RunFileCleanup(policy, dryRun: false, ct));
+                        Checkpointed("FileCleanup", finished, steps, () => _tools.RunFileCleanup(policy, dryRun: false, ct));
                         if (!ct.IsCancellationRequested)
-                            Checkpointed("Cleanmgr", completed, steps, () => _tools.RunCleanmgr(policy, ct));
+                            Checkpointed("Cleanmgr", finished, steps, () => _tools.RunCleanmgr(policy, ct));
                     }
                 }
 
                 // ---- 2. Repair (DISM, then SFC)
                 if (doRepair && !ct.IsCancellationRequested)
-                    RunRepair(policy, plan, audit, pendingRebootBefore, startUtc, completed, steps, ct);
+                    RunRepair(policy, plan, audit, pendingRebootBefore, finished, steps, ct);
 
                 // ---- 3. Component store cleanup (after the repair, never with a restart pending)
                 bool sxsWanted = policy.Cleanup.WindowsUpdateFiles || policy.Cleanup.ResetBase;
@@ -432,7 +425,7 @@ namespace WinAutoRepair.Core
                     }
                     else
                     {
-                        StepExecutionResult sxs = Checkpointed("ComponentCleanup", completed, steps, () => _tools.RunDism(policy, "StartComponentCleanup", ct));
+                        StepExecutionResult sxs = Checkpointed("ComponentCleanup", finished, steps, () => _tools.RunDism(policy, "StartComponentCleanup", ct));
                         if (sxs != null && sxs.Status != "Failed" && sxs.Status != "Interrupted")
                             _state.SetUtcDate("LastWinSxSCleanupUtc", _inspector.UtcNow);
                     }
@@ -444,7 +437,7 @@ namespace WinAutoRepair.Core
                     _state.SetString("LastRunResult", "Cancelled");
                     _state.SetString("LastRunSummary", $"Cancelled from the console during '{stepName}'.");
                     _state.SetUtcDate("LastRunEndUtc", _inspector.UtcNow);
-                    _state.ClearActiveCheckpoint();
+                    CycleCheckpoint.Clear(_state);
                     _state.SetInt("ResumeAttempts", 0);
                     _state.SetString("RunState", "Idle");
                     _log.Write("Engine", $"Cycle cancelled from the console during '{stepName}'. It will not be resumed.", WarLogSeverity.Warning);
@@ -455,7 +448,7 @@ namespace WinAutoRepair.Core
                 {
                     string currentStep = _state.GetString("CurrentStep", "cycle");
                     _state.SetString("RunState", "Interrupted");
-                    string msg = $"Shutdown or restart during '{currentStep}'. Checkpoint saved ({_state.GetCompletedSteps().Count} step(s) done); the cycle resumes after the next boot.";
+                    string msg = $"Shutdown or restart during '{currentStep}'. Checkpoint saved ({CycleCheckpoint.Load(_state).Count} step(s) done); the cycle resumes after the next boot.";
                     _log.Write("Resilience", msg, WarLogSeverity.Warning);
                     _log.WriteEvent(1011, "WinAutoRepair: " + msg, EventLogEntryType.Warning);
                     return 0;
@@ -503,7 +496,7 @@ namespace WinAutoRepair.Core
             if (overall != "Failed")
                 _state.SetUtcDate("LastSuccessUtc", endUtc);
 
-            _state.ClearActiveCheckpoint();
+            CycleCheckpoint.Clear(_state);
             _state.SetInt("ResumeAttempts", 0);
 
             WarLogSeverity endSev = overall == "Failed" ? WarLogSeverity.Error : overall == "Warning" ? WarLogSeverity.Warning : WarLogSeverity.Info;
@@ -536,16 +529,15 @@ namespace WinAutoRepair.Core
             PendingCyclePlan plan,
             bool audit,
             IReadOnlyList<string> pendingRebootBefore,
-            DateTime startUtc,
-            HashSet<string> completed,
+            List<StepExecutionResult> finished,
             List<StepExecutionResult> steps,
             CancellationToken ct)
         {
             if (audit)
             {
-                Checkpointed("DISM_ScanHealth", completed, steps, () => _tools.RunDism(policy, "ScanHealth", ct));
+                Checkpointed("DISM_ScanHealth", finished, steps, () => _tools.RunDism(policy, "ScanHealth", ct));
                 if (!ct.IsCancellationRequested)
-                    Checkpointed("SFC_VerifyOnly", completed, steps, () => _tools.RunSfc(verifyOnly: true, ct));
+                    Checkpointed("SFC_VerifyOnly", finished, steps, () => _tools.RunSfc(verifyOnly: true, ct));
                 return;
             }
 
@@ -555,7 +547,8 @@ namespace WinAutoRepair.Core
                 string reasons = string.Join(", ", pendingRebootBefore);
                 _log.Write("Engine", $"A restart is pending ({reasons}). DISM and SFC will run automatically after the next boot.", WarLogSeverity.Warning);
                 _state.SetUtcDate("DeferredRepairSinceUtc", _inspector.UtcNow);
-                _state.SetUtcDate("DeferredOccurrenceUtc", plan.ScheduledOccurrenceUtc ?? startUtc);
+                _state.SetString("DeferredRepairBootId", _inspector.CurrentBootId);
+                _state.SetUtcDate("DeferredOccurrenceUtc", plan.ScheduledOccurrenceUtc);
                 steps.Add(new StepExecutionResult
                 {
                     StepId = "RepairDeferred",
@@ -583,7 +576,7 @@ namespace WinAutoRepair.Core
             if (metered)
             {
                 _log.Write("DISM", "Metered network: running DISM /ScanHealth only (no repair download).", WarLogSeverity.Warning);
-                StepExecutionResult scan = Checkpointed("DISM_ScanHealth", completed, steps, () => _tools.RunDism(policy, "ScanHealth", ct));
+                StepExecutionResult scan = Checkpointed("DISM_ScanHealth", finished, steps, () => _tools.RunDism(policy, "ScanHealth", ct));
                 if (scan != null && scan.HealthCode == "Repairable")
                 {
                     scan.Status = "Warning";
@@ -592,18 +585,18 @@ namespace WinAutoRepair.Core
             }
             else
             {
-                Checkpointed("DISM_RestoreHealth", completed, steps, () => _tools.RunDism(policy, "RestoreHealth", ct));
+                Checkpointed("DISM_RestoreHealth", finished, steps, () => _tools.RunDism(policy, "RestoreHealth", ct));
             }
 
             if (ct.IsCancellationRequested) return;
-            StepExecutionResult sfc1 = Checkpointed("SFC_Pass1", completed, steps, () => _tools.RunSfc(verifyOnly: false, ct));
+            StepExecutionResult sfc1 = Checkpointed("SFC_Pass1", finished, steps, () => _tools.RunSfc(verifyOnly: false, ct));
 
             // Microsoft guidance: when SFC repaired files or could not repair everything, a second pass (with the store now
-            // repaired) completes the work.
-            if (!ct.IsCancellationRequested && sfc1 != null && (sfc1.HealthCode == "Unrepaired" || sfc1.HealthCode == "Repaired"))
+            // repaired) completes the work. While files wait to be replaced at the next restart it would find nothing new.
+            if (!ct.IsCancellationRequested && sfc1 != null && !sfc1.RebootRequired && (sfc1.HealthCode == "Unrepaired" || sfc1.HealthCode == "Repaired"))
             {
                 _log.Write("SFC", $"First pass result: {sfc1.HealthCode}. Running a verification pass.");
-                StepExecutionResult sfc2 = Checkpointed("SFC_Pass2", completed, steps, () => _tools.RunSfc(verifyOnly: false, ct, appendLog: true));
+                StepExecutionResult sfc2 = Checkpointed("SFC_Pass2", finished, steps, () => _tools.RunSfc(verifyOnly: false, ct, appendLog: true));
                 if (sfc1.HealthCode == "Unrepaired" && sfc2 != null && (sfc2.HealthCode == "NoViolations" || sfc2.HealthCode == "Repaired"))
                 {
                     sfc1.Status = "Warning";
@@ -613,20 +606,34 @@ namespace WinAutoRepair.Core
             }
         }
 
-        private StepExecutionResult Checkpointed(string stepId, HashSet<string> completed, List<StepExecutionResult> results, Func<StepExecutionResult> action)
+        /// <summary>True when Windows restarted after the given moment. The date only counts when no boot id was recorded.</summary>
+        private bool RestartedSince(string bootId, DateTime? sinceUtc)
         {
-            if (completed.Contains(stepId))
+            return string.IsNullOrEmpty(bootId)
+                ? sinceUtc.HasValue && _inspector.BootTimeUtc > sinceUtc.Value
+                : !string.Equals(bootId, _inspector.CurrentBootId, StringComparison.Ordinal);
+        }
+
+        private List<StepExecutionResult> LoadFinishedSteps()
+        {
+            List<StepExecutionResult> finished = CycleCheckpoint.Load(_state);
+            bool restarted = RestartedSince(_state.GetString("ActiveBootId", ""), _state.GetUtcDate("ActiveStartedUtc"));
+            foreach (StepExecutionResult step in finished)
+            {
+                step.Detail = (step.Detail + " Done before the interruption.").TrimStart();
+                if (restarted) step.RebootRequired = false; // the restart it asked for happened
+            }
+            return finished;
+        }
+
+        private StepExecutionResult Checkpointed(string stepId, List<StepExecutionResult> finished, List<StepExecutionResult> results, Func<StepExecutionResult> action)
+        {
+            StepExecutionResult earlier = finished.Find(s => string.Equals(s.StepId, stepId, StringComparison.OrdinalIgnoreCase));
+            if (earlier != null)
             {
                 _log.Write("Checkpoint", $"Step '{stepId}' finished before the interruption; not repeated.");
-                var cached = new StepExecutionResult
-                {
-                    StepId = stepId,
-                    DisplayName = stepId + " (checkpoint)",
-                    Status = "Success",
-                    Detail = "Completed before the restart."
-                };
-                results.Add(cached);
-                return cached;
+                results.Add(earlier);
+                return earlier;
             }
 
             _state.SetString("CurrentStep", stepId);
@@ -636,16 +643,16 @@ namespace WinAutoRepair.Core
                 step.StepId = stepId;
                 results.Add(step);
                 if (step.Status != "Interrupted" && step.Status != "Failed")
-                    _state.AddCompletedStep(stepId);
+                    CycleCheckpoint.Add(_state, step);
             }
             return step;
         }
 
         private bool IsBootGraceElapsed(out TimeSpan remaining)
         {
-            DateTime anchor = _inspector.BootTimeUtc > _lastWakeUtc ? _inspector.BootTimeUtc : _lastWakeUtc;
-            DateTime readyAt = anchor.AddMinutes(EngineDefaults.BootDelayMinutes);
-            remaining = readyAt - _inspector.UtcNow;
+            long uptime = _inspector.Uptime.Ticks;
+            var sinceBootOrWake = new TimeSpan(uptime - Math.Min(uptime, Volatile.Read(ref _lastWakeTicks)));
+            remaining = TimeSpan.FromMinutes(EngineDefaults.BootDelayMinutes) - sinceBootOrWake;
             return remaining <= TimeSpan.Zero;
         }
 
@@ -675,6 +682,8 @@ namespace WinAutoRepair.Core
                 string val = s.Status;
                 if (!string.IsNullOrEmpty(s.HealthCode))
                     val = s.Status == "Success" || s.Status == "Warning" ? $"{s.Status}/{s.HealthCode}" : s.HealthCode;
+                else if (s.Status == "Failed")
+                    val = s.ExitCode == 0 ? "Failed" : string.Format(CultureInfo.InvariantCulture, "Failed (0x{0:X8})", s.ExitCode);
                 else if (s.FreedBytes > 0 || (s.StepId ?? "").StartsWith("FileCleanup", StringComparison.Ordinal) || s.StepId == "Cleanmgr" || s.StepId == "ComponentCleanup")
                     val = s.Status == "Skipped" ? "Skipped" : $"{s.Status} ({FormatUtils.FormatBytes(s.FreedBytes)})";
                 parts.Add($"{s.DisplayName}={val}");

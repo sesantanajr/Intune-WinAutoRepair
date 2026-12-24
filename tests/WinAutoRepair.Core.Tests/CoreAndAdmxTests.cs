@@ -364,7 +364,7 @@ namespace WinAutoRepair.Core.Tests
                 Assert.Equal(new[] { "FileCleanup", "Cleanmgr", "DISM:RestoreHealth", "SFC:ScanNow" }, tools.Calls);
 
                 Assert.Equal("Interrupted", state.GetString("RunState"));
-                HashSet<string> saved = state.GetCompletedSteps();
+                List<string> saved = CycleCheckpoint.Load(state).ConvertAll(s => s.StepId);
                 Assert.Contains("FileCleanup", saved);
                 Assert.Contains("Cleanmgr", saved);
                 Assert.Contains("DISM_RestoreHealth", saved);
@@ -619,6 +619,7 @@ namespace WinAutoRepair.Core.Tests
                 Assert.NotNull(state.GetUtcDate("DeferredRepairSinceUtc"));
 
                 inspector.PendingReboot.Clear();
+                inspector.CurrentBootId = "BOOT-2";
                 inspector.BootTimeUtc = inspector.UtcNow.AddMinutes(1);
                 inspector.UtcNow = inspector.UtcNow.AddMinutes(10);
                 PendingCyclePlan after = orch.SyncPolicyAndEvaluate(policy);

@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using Microsoft.Win32;
 
 namespace WinAutoRepair.Core
@@ -18,39 +17,6 @@ namespace WinAutoRepair.Core
         void SetLong(string name, long value);
         void SetUtcDate(string name, DateTime? utcDate);
         void DeleteValue(string name);
-    }
-
-    public static class StateStoreExtensions
-    {
-        public static HashSet<string> GetCompletedSteps(this IStateStore store)
-        {
-            string raw = store.GetString("CompletedSteps", "");
-            var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            if (string.IsNullOrWhiteSpace(raw)) return set;
-            foreach (string part in raw.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
-            {
-                string trimmed = part.Trim();
-                if (trimmed.Length > 0) set.Add(trimmed);
-            }
-            return set;
-        }
-
-        public static void AddCompletedStep(this IStateStore store, string stepId)
-        {
-            if (string.IsNullOrWhiteSpace(stepId)) return;
-            HashSet<string> set = store.GetCompletedSteps();
-            set.Add(stepId.Trim());
-            store.SetString("CompletedSteps", string.Join(",", set.OrderBy(s => s, StringComparer.OrdinalIgnoreCase)));
-        }
-
-        public static void ClearActiveCheckpoint(this IStateStore store)
-        {
-            store.DeleteValue("CompletedSteps");
-            store.DeleteValue("CurrentStep");
-            store.DeleteValue("ActiveOccurrenceUtc");
-            store.DeleteValue("ActiveBootId");
-            store.DeleteValue("ActiveBypassSafeguards");
-        }
     }
 
     public sealed class InMemoryStateStore : IStateStore
