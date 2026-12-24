@@ -51,6 +51,21 @@ namespace WinAutoRepair.Core
         }
     }
 
+    /// <summary>
+    /// Time that stops while the device sleeps: a laptop that sleeps during a long DISM run does not use up the time limit.
+    /// </summary>
+    public static class AwakeClock
+    {
+        private static readonly Stopwatch Fallback = Stopwatch.StartNew();
+
+        [DllImport("kernel32.dll")]
+        private static extern bool QueryUnbiasedInterruptTime(out ulong unbiasedTime);
+
+        public static TimeSpan Now => WindowsSystemInspector.IsWindows && QueryUnbiasedInterruptTime(out ulong ticks)
+            ? TimeSpan.FromTicks((long)ticks)
+            : Fallback.Elapsed;
+    }
+
     public sealed class WindowsSystemInspector : ISystemInspector
     {
         [StructLayout(LayoutKind.Sequential)]

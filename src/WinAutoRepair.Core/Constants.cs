@@ -107,18 +107,36 @@ namespace WinAutoRepair.Core
             return "0.0.0";
         }
 
+        /// <summary>The way out when DISM cannot repair the component store (Windows 11 keeps files, apps and settings).</summary>
+        public const string ReinstallAdvice =
+            "Reinstall this version of Windows in place: Settings > System > Recovery > Fix problems using Windows Update > Reinstall now.";
+
+        private const string ExactBuildAdvice = "Configure 'Repair source' with an image of the exact build and run again.";
+
+        /// <summary>What to do for the servicing errors that DISM returns.</summary>
         public static readonly IReadOnlyDictionary<string, string> DismErrorHints = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
+            ["0x800F0806"] = "Servicing operations are pending (CBS_E_PENDING): restart and run again.",
             ["0x800F081F"] = "Repair source files not found: configure 'Repair source' (WIM/ESD of the same build) or allow Windows Update.",
+            ["0x800F082F"] = "An exclusive servicing operation is pending (CBS_E_EXCLUSIVE_WOULD_MERGE): restart and run again.",
+            ["0x800F0830"] = "The image can no longer be serviced (CBS_E_IMAGE_UNSERVICEABLE). " + ReinstallAdvice,
+            ["0x800F0831"] = "A package is missing from the component store (CBS_E_STORE_CORRUPTION). " + ExactBuildAdvice,
             ["0x800F0906"] = "Repair content could not be downloaded: check access to Windows Update or configure a local repair source.",
             ["0x800F0907"] = "Download blocked by Group Policy/WSUS: enable 'Specify settings for optional component installation and component repair' or use a local repair source.",
+            ["0x800F0920"] = "Servicing stopped responding (CBS_E_HANG_DETECTED), usually on a slow or busy device: run again later.",
+            ["0x800F0922"] = "An installer failed during servicing (CBS_E_INSTALLERS_FAILED): check the free space of the system (EFI) partition and CBS.log.",
             ["0x800F0950"] = "Repair source unavailable for this feature/build.",
             ["0x800F0954"] = "WSUS blocked the download: allow repair content from Windows Update or use a local repair source.",
-            ["0x800F082F"] = "A restart is pending (CBS_E_SOURCE_MISSING_FROM_PSF). Restart and run again.",
-            ["0x800F0831"] = "A required package is missing from the store: use a repair source of the exact build.",
+            ["0x800F0982"] = "A component of an update is missing (PSFX_E_MATCHING_COMPONENT_NOT_FOUND). " + ExactBuildAdvice,
+            ["0x800F0984"] = "A file of an update is missing (PSFX_E_MATCHING_BINARY_MISSING). " + ExactBuildAdvice,
+            ["0x800F0986"] = "A file of an update is damaged (PSFX_E_APPLY_FORWARD_DELTA_FAILED). " + ExactBuildAdvice,
+            ["0x800F0988"] = "The files of an update do not match (PSFX_E_INVALID_DELTA_COMBINATION). " + ExactBuildAdvice,
+            ["0x800F0991"] = "The content of an update is missing (PSFX_E_MISSING_PAYLOAD_FILE). " + ExactBuildAdvice,
             ["0x80070005"] = "Access denied: the tool must run as SYSTEM or an elevated administrator.",
             ["0x80070057"] = "Invalid parameter: check the repair source format (WIM:path:index or ESD:path:index).",
-            ["0x00000BC2"] = "Success, a restart is required to complete the operation (ERROR_SUCCESS_REBOOT_REQUIRED)."
+            ["0x80070070"] = "The system drive is full: free some space and run again.",
+            ["0x80073712"] = "The component store is corrupt (ERROR_SXS_COMPONENT_STORE_CORRUPT). " + ReinstallAdvice,
+            ["0x800736CC"] = "A component file does not match its hash (ERROR_SXS_FILE_HASH_MISMATCH). " + ExactBuildAdvice
         };
     }
 
@@ -133,6 +151,7 @@ namespace WinAutoRepair.Core
         public const int MaxCycleMinutes = 480;
         public const int DismTimeoutMinutes = 150;
         public const int SfcTimeoutMinutes = 120;
+        public const int CheckDiskTimeoutMinutes = 60;
         public const int CleanmgrTimeoutMinutes = 60;
         public const int ComponentCleanupTimeoutMinutes = 120;
         public const int ComponentCleanupMinIntervalDays = 7;

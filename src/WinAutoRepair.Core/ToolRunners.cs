@@ -33,44 +33,8 @@ namespace WinAutoRepair.Core
         StepExecutionResult RunSfc(bool verifyOnly, CancellationToken ct, bool appendLog = false);
         StepExecutionResult RunFileCleanup(EffectivePolicy policy, bool dryRun, CancellationToken ct);
         StepExecutionResult RunCleanmgr(EffectivePolicy policy, CancellationToken ct);
-    }
-
-    public static class SfcClassifier
-    {
-        /// <summary>
-        /// Classifies an SFC run. CBS.log [SR] lines are always English, so they are checked first; the console text is
-        /// a fallback (English and Portuguese).
-        /// </summary>
-        public static string Classify(IReadOnlyList<string> consoleOutput, IReadOnlyList<string> cbsSrLines)
-        {
-            string sr = cbsSrLines != null ? string.Join("\n", cbsSrLines) : string.Empty;
-            if (!string.IsNullOrWhiteSpace(sr))
-            {
-                if (Regex.IsMatch(sr, @"Cannot repair member file|Could not reproject corrupted file|Cannot repair corrupted file|could not be repaired", RegexOptions.IgnoreCase))
-                    return "Unrepaired";
-                if (Regex.IsMatch(sr, @"Repairing corrupted file|Repaired file|Repairing \d+ components", RegexOptions.IgnoreCase) &&
-                    !Regex.IsMatch(sr, @"Repairing 0 components", RegexOptions.IgnoreCase))
-                    return "Repaired";
-            }
-
-            string outText = consoleOutput != null ? string.Join(" ", consoleOutput) : string.Empty;
-            if (Regex.IsMatch(outText, @"unable to fix some|n[ãa]o p[ôo]de (corrigir|reparar) alguns|n[ãa]o foi poss[íi]vel (corrigir|reparar) alguns", RegexOptions.IgnoreCase))
-                return "Unrepaired";
-            if (Regex.IsMatch(outText, @"successfully repaired|os reparou com [êe]xito|reparou-os com [êe]xito|reparados com [êe]xito", RegexOptions.IgnoreCase))
-                return "Repaired";
-            if (Regex.IsMatch(outText, @"system repair pending|reparo do sistema pendente|reparo pendente", RegexOptions.IgnoreCase))
-                return "PendingReboot";
-            if (Regex.IsMatch(outText, @"found integrity violations|encontrou viola[çc][õo]es de integridade", RegexOptions.IgnoreCase))
-                return "CorruptionFound";
-            if (Regex.IsMatch(outText, @"could not perform the requested operation|n[ãa]o p[ôo]de executar a opera[çc][ãa]o|could not start the repair service", RegexOptions.IgnoreCase))
-                return "Failed";
-            if (Regex.IsMatch(outText, @"did not find any integrity violations|n[ãa]o encontrou nenhuma viola", RegexOptions.IgnoreCase))
-                return "NoViolations";
-
-            if (Regex.IsMatch(sr, @"Verify complete|Repairing 0 components", RegexOptions.IgnoreCase))
-                return "NoViolations";
-            return "Unknown";
-        }
+        /// <summary>chkdsk /scan: online check of the file system of the system drive.</summary>
+        StepExecutionResult RunCheckDisk(CancellationToken ct);
     }
 
     public static class DismClassifier
@@ -107,6 +71,8 @@ namespace WinAutoRepair.Core
         private readonly IWarLogger _log;
         private readonly ISystemInspector _inspector;
 
+        private static string CbsLogPath => Path.Combine(SystemPaths.WindowsDir, @"Logs\CBS\CBS.log");
+
         public WindowsToolExecutor(IWarLogger log, ISystemInspector inspector)
         {
             _log = log;
@@ -116,220 +82,78 @@ namespace WinAutoRepair.Core
         // ------------------------------------------------------------------------------------------------- DISM
         public StepExecutionResult RunDism(EffectivePolicy policy, string operation, CancellationToken ct)
         {
-            bool restore = string.Equals(operation, "RestoreHealth", StringComparison.OrdinalIgnoreCase);
-            bool componentCleanup = string.Equals(operation, "StartComponentCleanup", StringComparison.OrdinalIgnoreCase);
-            var args = new StringBuilder("/Online /Cleanup-Image /").Append(operation);
-
-            if (restore)
-            {
-                foreach (string rawSrc in (policy.Repair.RepairSource ?? string.Empty).Split(';'))
-                {
-                    string src = rawSrc.Trim().Trim('"');
-                    if (src.Length > 0) args.Append(" /Source:\"").Append(src).Append('"');
-                }
-                if (policy.Repair.LimitAccess) args.Append(" /LimitAccess");
-            }
-            if (componentCleanup && policy.Cleanup.ResetBase)
-                args.Append(" /ResetBase");
-            if (restore || componentCleanup)
-                args.Append(" /NoRestart");
-            args.Append(" /English");
-            args.Append(" /LogPath:\"").Append(Path.Combine(_log.LogDirectory, WarConstants.DismLogFileName)).Append("\" /LogLevel:3");
-
-            int timeout = componentCleanup ? EngineDefaults.ComponentCleanupTimeoutMinutes : EngineDefaults.DismTimeoutMinutes;
+            bool restore = operation == "RestoreHealth";
+            bool componentCleanup = operation == ToolCommand.ComponentCleanup;
+            string args = ToolCommand.Dism(policy, operation, Path.Combine(_log.LogDirectory, WarConstants.DismLogFileName));
+            int timeout = ToolOutcome.DismTimeoutMinutes(operation);
             long freeBefore = componentCleanup ? _inspector.GetSystemDriveFreeBytes() : 0;
-            string cbsPath = Path.Combine(SystemPaths.WindowsDir, @"Logs\CBS\CBS.log");
-            long cbsOffset = restore ? CurrentLength(cbsPath) : 0;
+            long cbsOffset = CurrentLength(CbsLogPath);
+
             _log.Write("DISM", $"Running: dism.exe {args} (timeout {timeout} min)");
-            ProcessRunResult r = ProcessRunner.Run(SystemPaths.Exe("dism.exe"), args.ToString(), timeout, ct);
+            ProcessRunResult r = ProcessRunner.Run(SystemPaths.Exe("dism.exe"), args, timeout, ct);
             LogToolLines("DISM", r.OutputLines);
 
-            var step = new StepExecutionResult
-            {
-                StepId = componentCleanup ? "ComponentCleanup" : "DISM_" + operation,
-                DisplayName = componentCleanup ? "Component store cleanup (WinSxS)" : "DISM " + operation,
-                ExitCode = r.ExitCode,
-                Duration = r.Duration,
-                HealthCode = componentCleanup ? string.Empty
-                    : DismClassifier.Classify(r.OutputLines, restore ? ReadCbsLines(cbsPath, cbsOffset, "Corruption:") : null)
-            };
-
-            if (r.Cancelled)
-            {
-                step.Status = "Interrupted";
-                step.Detail = "Interrupted by shutdown or service stop.";
-                return step;
-            }
-            if (componentCleanup)
-                step.FreedBytes = Math.Max(0L, _inspector.GetSystemDriveFreeBytes() - freeBefore);
-
-            if (!string.IsNullOrEmpty(r.LaunchError))
-            {
-                step.Status = "Failed";
-                step.Detail = "Could not start dism.exe: " + r.LaunchError;
-            }
-            else if (r.TimedOut)
-            {
-                step.Status = "Failed";
-                step.Detail = $"Timed out after {timeout} minutes; process tree ended.";
-            }
-            else if (r.ExitCode == 0)
-            {
-                step.Status = "Success";
-                switch (step.HealthCode)
-                {
-                    case "Healthy": step.Detail = "No component store corruption detected."; break;
-                    case "Repaired": step.Detail = "Component store corruption found and repaired (see CBS.log)."; break;
-                    case "Unrepaired":
-                        step.Status = "Warning";
-                        step.Detail = "Component store corruption found; DISM did not repair all of it (see CBS.log).";
-                        break;
-                    case "Completed": step.Detail = "Restore operation completed successfully."; break;
-                    case "Repairable":
-                        step.Detail = "Component store corruption detected (repairable).";
-                        if (!restore) step.Status = "Warning";
-                        break;
-                    case "NonRepairable":
-                        step.Status = "Failed";
-                        step.Detail = "Component store corruption that cannot be repaired.";
-                        break;
-                    default:
-                        step.Detail = componentCleanup
-                            ? $"Superseded components removed ({FormatUtils.FormatBytes(step.FreedBytes)} freed)."
-                            : "Completed successfully.";
-                        break;
-                }
-            }
-            else if (r.ExitCode == 3010 || r.ExitCode == 0xBC2)
-            {
-                step.Status = "Warning";
-                step.RebootRequired = true;
-                step.Detail = "Completed; a restart is required to finish.";
-            }
-            else
-            {
-                string hex = string.Format(CultureInfo.InvariantCulture, "0x{0:X8}", r.ExitCode);
-                WarConstants.DismErrorHints.TryGetValue(hex, out string hint);
-                step.Status = "Failed";
-                step.Detail = $"Exit code {r.ExitCode} ({hex})." + (string.IsNullOrEmpty(hint) ? "" : " " + hint);
-            }
-
-            _log.Write("DISM", $"{step.DisplayName}: {step.Status} - {step.Detail} ({FormatUtils.FormatDuration(r.Duration)})", Severity(step));
-            return step;
+            long freed = componentCleanup ? Math.Max(0L, _inspector.GetSystemDriveFreeBytes() - freeBefore) : 0;
+            return Report("DISM", ToolOutcome.Dism(operation, r, restore ? ReadCbsLines(cbsOffset, "Corruption:") : null, freed));
         }
 
         // -------------------------------------------------------------------------------------------------- SFC
         public StepExecutionResult RunSfc(bool verifyOnly, CancellationToken ct, bool appendLog = false)
         {
             string arg = verifyOnly ? "/verifyonly" : "/scannow";
-            string cbsPath = Path.Combine(SystemPaths.WindowsDir, @"Logs\CBS\CBS.log");
-            long startOffset = 0;
-            try
-            {
-                var fi = new FileInfo(cbsPath);
-                if (fi.Exists) startOffset = fi.Length;
-            }
-            catch { }
+            long cbsOffset = CurrentLength(CbsLogPath);
 
             _log.Write("SFC", $"Running: sfc.exe {arg} (timeout {EngineDefaults.SfcTimeoutMinutes} min)");
             ProcessRunResult r = ProcessRunner.Run(SystemPaths.Exe("sfc.exe"), arg, EngineDefaults.SfcTimeoutMinutes, ct);
             LogToolLines("SFC", r.OutputLines);
 
-            var step = new StepExecutionResult
-            {
-                StepId = verifyOnly ? "SFC_VerifyOnly" : "SFC",
-                DisplayName = "SFC " + arg,
-                ExitCode = r.ExitCode,
-                Duration = r.Duration
-            };
+            List<string> srLines = ReadCbsLines(cbsOffset, "[SR]");
+            if (!r.Cancelled) ExportSfcLog(arg, srLines, appendLog);
+            return Report("SFC", ToolOutcome.Sfc(verifyOnly, r, srLines, SfcMessageCatalog.LoadInstalled()));
+        }
 
-            if (r.Cancelled)
-            {
-                step.Status = "Interrupted";
-                step.Detail = "Interrupted by shutdown or service stop.";
-                return step;
-            }
-
+        private void ExportSfcLog(string arg, IReadOnlyCollection<string> srLines, bool append)
+        {
             try
             {
-                var fiAfter = new FileInfo(cbsPath);
-                if (fiAfter.Exists && fiAfter.Length < startOffset) startOffset = 0; // CBS.log rotated during the scan
-            }
-            catch { }
-
-            List<string> srLines = ReadCbsLines(cbsPath, startOffset, "[SR]");
-            try
-            {
-                var export = new List<string>(srLines.Count + 2)
-                {
-                    $"WinAutoRepair {WarConstants.Version} - CBS.log [SR] lines - sfc.exe {arg} - {DateTime.Now:yyyy-MM-dd HH:mm:ss}",
-                    new string('-', 88)
-                };
+                var export = new List<string>(srLines.Count + 3);
+                string path = Path.Combine(_log.LogDirectory, WarConstants.SfcLogFileName);
+                append = append && File.Exists(path);
+                if (append) export.Add(string.Empty);
+                export.Add($"WinAutoRepair {WarConstants.Version} - CBS.log [SR] lines - sfc.exe {arg} - {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
+                export.Add(new string('-', 88));
                 export.AddRange(srLines);
-                string sfcLog = Path.Combine(_log.LogDirectory, WarConstants.SfcLogFileName);
-                if (appendLog && File.Exists(sfcLog))
-                    File.AppendAllLines(sfcLog, new[] { string.Empty }.Concat(export), new UTF8Encoding(false));
-                else
-                    File.WriteAllLines(sfcLog, export, new UTF8Encoding(true));
+                if (append) File.AppendAllLines(path, export, new UTF8Encoding(false));
+                else File.WriteAllLines(path, export, new UTF8Encoding(true));
             }
             catch (Exception ex)
             {
                 _log.Write("SFC", $"Could not write {WarConstants.SfcLogFileName}: {ex.Message}", WarLogSeverity.Warning);
             }
+        }
 
-            string classification = SfcClassifier.Classify(r.OutputLines, srLines);
-            step.HealthCode = classification;
-
-            if (!string.IsNullOrEmpty(r.LaunchError))
+        // ----------------------------------------------------------------------------------------------- chkdsk
+        public StepExecutionResult RunCheckDisk(CancellationToken ct)
+        {
+            string drive = SystemPaths.SystemDrive.TrimEnd('\\');
+            string format = "unknown";
+            try { format = new DriveInfo(SystemPaths.SystemDrive).DriveFormat; } catch { }
+            if (!string.Equals(format, "NTFS", StringComparison.OrdinalIgnoreCase))
             {
-                step.Status = "Failed";
-                step.HealthCode = "Failed";
-                step.Detail = "Could not start sfc.exe: " + r.LaunchError;
-            }
-            else if (r.TimedOut)
-            {
-                step.Status = "Failed";
-                step.HealthCode = "Failed";
-                step.Detail = $"Timed out after {EngineDefaults.SfcTimeoutMinutes} minutes; process ended.";
-            }
-            else
-            {
-                switch (classification)
+                return Report("ChkDsk", new StepExecutionResult
                 {
-                    case "NoViolations":
-                        step.Status = "Success";
-                        step.Detail = "No integrity violations found.";
-                        break;
-                    case "Repaired":
-                        step.Status = "Success";
-                        step.Detail = "Corrupt system files were found and repaired.";
-                        break;
-                    case "CorruptionFound":
-                        step.Status = "Warning";
-                        step.Detail = "Integrity violations found (verify only, nothing changed).";
-                        break;
-                    case "Unrepaired":
-                        step.Status = "Failed";
-                        step.Detail = $"Corrupt files that could not be repaired. See {WarConstants.SfcLogFileName}.";
-                        break;
-                    case "PendingReboot":
-                        step.Status = "Warning";
-                        step.RebootRequired = true;
-                        step.Detail = "A system repair is pending and needs a restart.";
-                        break;
-                    case "Failed":
-                        step.Status = "Failed";
-                        step.Detail = "SFC could not perform the requested operation.";
-                        break;
-                    default:
-                        step.Status = r.ExitCode == 0 ? "Success" : "Warning";
-                        step.Detail = $"Finished (exit code {r.ExitCode}); see {WarConstants.SfcLogFileName}.";
-                        break;
-                }
+                    StepId = "CheckDisk",
+                    DisplayName = "File system check (chkdsk /scan)",
+                    Status = "Skipped",
+                    Detail = $"The online check needs NTFS; the file system of {drive} is {format}."
+                });
             }
 
-            _log.Write("SFC", $"SFC: {step.Status} - {step.Detail} ({FormatUtils.FormatDuration(r.Duration)})", Severity(step));
-            return step;
+            _log.Write("ChkDsk", $"Running: chkdsk.exe {drive} /scan (timeout {EngineDefaults.CheckDiskTimeoutMinutes} min)");
+            ProcessRunResult r = ProcessRunner.Run(SystemPaths.Exe("chkdsk.exe"), drive + " /scan", EngineDefaults.CheckDiskTimeoutMinutes, ct);
+            StepExecutionResult step = ToolOutcome.CheckDisk(drive, r);
+            LogToolLines("ChkDsk", r.OutputLines, step.Status == "Warning" ? WarLogSeverity.Info : WarLogSeverity.Verbose);
+            return Report("ChkDsk", step);
         }
 
         // ------------------------------------------------------------------------------------- Native cleanup
@@ -457,8 +281,7 @@ namespace WinAutoRepair.Core
                 step.Status = "Success";
                 step.Detail = $"Freed {FormatUtils.FormatBytes(step.FreedBytes)} ({applied.Count} handlers).";
             }
-            _log.Write("Cleanmgr", $"{step.DisplayName}: {step.Status} - {step.Detail} ({FormatUtils.FormatDuration(step.Duration)})", Severity(step));
-            return step;
+            return Report("Cleanmgr", step);
         }
 
         private List<string> ConfigureVolumeCacheFlags(HashSet<string> wantedHandlers)
@@ -538,14 +361,14 @@ namespace WinAutoRepair.Core
         }
 
         /// <summary>Lines of CBS.log written after <paramref name="offset"/> that contain <paramref name="marker"/>.</summary>
-        private static List<string> ReadCbsLines(string cbsPath, long offset, string marker)
+        private static List<string> ReadCbsLines(long offset, string marker)
         {
-            if (CurrentLength(cbsPath) < offset) offset = 0; // CBS.log was rotated during the run
+            if (CurrentLength(CbsLogPath) < offset) offset = 0; // CBS.log was rotated during the run
             var list = new List<string>();
-            if (!File.Exists(cbsPath)) return list;
+            if (!File.Exists(CbsLogPath)) return list;
             try
             {
-                using (var fs = new FileStream(cbsPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var fs = new FileStream(CbsLogPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
                 {
                     if (offset > 0 && offset < fs.Length) fs.Seek(offset, SeekOrigin.Begin);
                     using (var sr = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true))
@@ -560,14 +383,20 @@ namespace WinAutoRepair.Core
             return list;
         }
 
-        private void LogToolLines(string component, IReadOnlyList<string> lines)
+        private void LogToolLines(string component, IReadOnlyList<string> lines, WarLogSeverity severity = WarLogSeverity.Verbose)
         {
-            if (lines == null) return;
-            int max = Math.Min(lines.Count, 350);
-            for (int i = 0; i < max; i++)
-                _log.Write(component, "  > " + lines[i], WarLogSeverity.Verbose);
+            const int max = 350;
+            foreach (string line in lines.Take(max))
+                _log.Write(component, "  > " + line, severity);
             if (lines.Count > max)
-                _log.Write(component, "  > (output truncated)", WarLogSeverity.Verbose);
+                _log.Write(component, "  > (output truncated)", severity);
+        }
+
+        private StepExecutionResult Report(string component, StepExecutionResult step)
+        {
+            if (step.Status != "Interrupted")
+                _log.Write(component, $"{step.DisplayName}: {step.Status} - {step.Detail} ({FormatUtils.FormatDuration(step.Duration)})", Severity(step));
+            return step;
         }
 
         private static WarLogSeverity Severity(StepExecutionResult s)

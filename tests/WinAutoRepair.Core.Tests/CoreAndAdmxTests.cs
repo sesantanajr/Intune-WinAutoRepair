@@ -70,6 +70,12 @@ namespace WinAutoRepair.Core.Tests
             Calls.Add("Cleanmgr");
             return new StepExecutionResult { DisplayName = "Disk Cleanup handlers", Status = "Success", FreedBytes = 250 * 1024 * 1024L };
         }
+
+        public StepExecutionResult RunCheckDisk(CancellationToken ct)
+        {
+            Calls.Add("CheckDisk");
+            return new StepExecutionResult { DisplayName = "File system check", Status = "Success", HealthCode = "Healthy" };
+        }
     }
 
     public class CoreAndAdmxTests

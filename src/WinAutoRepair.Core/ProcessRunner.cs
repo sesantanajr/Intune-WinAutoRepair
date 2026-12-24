@@ -28,9 +28,11 @@ namespace WinAutoRepair.Core
     /// </summary>
     public static class ProcessRunner
     {
-        public static ProcessRunResult Run(string filePath, string arguments, int timeoutMinutes, CancellationToken ct)
+        /// <param name="clock">Measures the time limit and the duration; the time that the device is awake when omitted.</param>
+        public static ProcessRunResult Run(string filePath, string arguments, int timeoutMinutes, CancellationToken ct, Func<TimeSpan> clock = null)
         {
-            var sw = Stopwatch.StartNew();
+            clock = clock ?? (() => AwakeClock.Now);
+            TimeSpan start = clock();
             var res = new ProcessRunResult();
             JobObject job = null;
             try
@@ -66,7 +68,7 @@ namespace WinAutoRepair.Core
                     outReader.Start();
                     errReader.Start();
 
-                    long deadlineMs = Math.Max(1, timeoutMinutes) * 60_000L;
+                    TimeSpan limit = TimeSpan.FromMinutes(Math.Max(1, timeoutMinutes));
                     while (!proc.WaitForExit(250))
                     {
                         if (ct.IsCancellationRequested)
@@ -75,7 +77,7 @@ namespace WinAutoRepair.Core
                             KillTree(proc, job);
                             break;
                         }
-                        if (sw.ElapsedMilliseconds >= deadlineMs)
+                        if (clock() - start >= limit)
                         {
                             res.TimedOut = true;
                             KillTree(proc, job);
@@ -105,8 +107,7 @@ namespace WinAutoRepair.Core
             finally
             {
                 job?.Dispose();
-                sw.Stop();
-                res.Duration = sw.Elapsed;
+                res.Duration = clock() - start;
             }
             return res;
         }
