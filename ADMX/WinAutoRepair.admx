@@ -1,20 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  WinAutoRepair.admx (1.1)
+  WinAutoRepair.admx (1.2)
   Intune-WinAutoRepair - https://github.com/sesantanajr/Intune-WinAutoRepair
 
   Machine policies read in real time by the WinAutoRepair service (WinAutoRepair.msi, runs as SYSTEM).
   Self-contained: no external ADMX dependencies. Import it in Intune (Devices > Configuration >
   Import ADMX, together with en-US\WinAutoRepair.adml) or copy it to the Group Policy Central Store.
 -->
-<policyDefinitions xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" revision="1.1" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+<policyDefinitions xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" revision="1.2" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
   <policyNamespaces>
     <target prefix="winautorepair" namespace="SesantanaJr.Policies.WinAutoRepair" />
   </policyNamespaces>
-  <resources minRequiredRevision="1.1" />
+  <resources minRequiredRevision="1.2" />
   <supportedOn>
     <definitions>
       <definition name="SUPPORTED_WAR" displayName="$(string.SUPPORTED_WAR)" />
+      <definition name="SUPPORTED_WAR_1_2" displayName="$(string.SUPPORTED_WAR_1_2)" />
     </definitions>
   </supportedOn>
   <categories>
@@ -60,7 +61,7 @@
       <enabledValue><decimal value="1" /></enabledValue>
       <disabledValue><decimal value="0" /></disabledValue>
       <elements>
-        <text id="RunToken" valueName="RunToken" maxLength="128" />
+        <text id="RunToken" valueName="RunToken" maxLength="128" required="true" />
         <enum id="Scope" valueName="Scope" required="true"><item displayName="$(string.ODMode_Full)"><value><decimal value="1" /></value></item><item displayName="$(string.ODMode_Repair)"><value><decimal value="2" /></value></item><item displayName="$(string.ODMode_Cleanup)"><value><decimal value="3" /></value></item><item displayName="$(string.ODMode_Audit)"><value><decimal value="4" /></value></item></enum>
         <boolean id="BypassSafeguards" valueName="BypassSafeguards"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
       </elements>
@@ -75,6 +76,16 @@
         <decimal id="MinBatteryPercent" valueName="MinBatteryPercent" minValue="0" maxValue="100" required="true" />
         <boolean id="PauseOnBatterySaver" valueName="PauseOnBatterySaver"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
         <boolean id="SkipDismOnMeteredNetwork" valueName="SkipDismOnMeteredNetwork"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
+        <boolean id="KeepAwake" valueName="KeepAwake"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
+      </elements>
+    </policy>
+    <policy name="WAR_UserActivity" class="Machine" displayName="$(string.WAR_UserActivity)" explainText="$(string.WAR_UserActivity_Help)" presentation="$(presentation.WAR_UserActivity)" key="Software\Policies\WinAutoRepair\UserActivity" valueName="Enabled">
+      <parentCategory ref="WAR_Root" />
+      <supportedOn ref="SUPPORTED_WAR_1_2" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+      <elements>
+        <decimal id="MaxWaitHours" valueName="MaxWaitHours" minValue="0" maxValue="168" required="true" />
       </elements>
     </policy>
     <policy name="WAR_Repair" class="Machine" displayName="$(string.WAR_Repair)" explainText="$(string.WAR_Repair_Help)" presentation="$(presentation.WAR_Repair)" key="Software\Policies\WinAutoRepair\Repair" valueName="Configured">
@@ -85,6 +96,7 @@
       <elements>
         <text id="RepairSource" valueName="RepairSource" maxLength="1024" />
         <boolean id="LimitAccess" valueName="LimitAccess"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
+        <boolean id="CheckFileSystem" valueName="CheckFileSystem"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
       </elements>
     </policy>
     <policy name="WAR_Cleanup" class="Machine" displayName="$(string.WAR_Cleanup)" explainText="$(string.WAR_Cleanup_Help)" presentation="$(presentation.WAR_Cleanup)" key="Software\Policies\WinAutoRepair\Cleanup" valueName="Configured">
@@ -104,6 +116,17 @@
         <boolean id="DriverPackages" valueName="DriverPackages"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
         <boolean id="ResetBase" valueName="ResetBase"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
         <decimal id="MinFileAgeDays" valueName="MinFileAgeDays" minValue="0" maxValue="30" required="true" />
+        <text id="ExcludedPaths" valueName="ExcludedPaths" maxLength="1024" />
+      </elements>
+    </policy>
+    <policy name="WAR_LowDiskSpace" class="Machine" displayName="$(string.WAR_LowDiskSpace)" explainText="$(string.WAR_LowDiskSpace_Help)" presentation="$(presentation.WAR_LowDiskSpace)" key="Software\Policies\WinAutoRepair\LowDiskSpace" valueName="Enabled">
+      <parentCategory ref="WAR_Root" />
+      <supportedOn ref="SUPPORTED_WAR_1_2" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+      <elements>
+        <decimal id="FreeSpaceThresholdGB" valueName="FreeSpaceThresholdGB" minValue="1" maxValue="500" required="true" />
+        <decimal id="MinIntervalHours" valueName="MinIntervalHours" minValue="1" maxValue="720" required="true" />
       </elements>
     </policy>
     <policy name="WAR_SelfUpdate" class="Machine" displayName="$(string.WAR_SelfUpdate)" explainText="$(string.WAR_SelfUpdate_Help)" presentation="$(presentation.WAR_SelfUpdate)" key="Software\Policies\WinAutoRepair\SelfUpdate" valueName="Enabled">
@@ -138,7 +161,7 @@
       <enabledValue><decimal value="1" /></enabledValue>
       <disabledValue><decimal value="0" /></disabledValue>
       <elements>
-        <text id="Password" valueName="Password" maxLength="128" />
+        <text id="Password" valueName="Password" maxLength="128" required="true" />
       </elements>
     </policy>
   </policies>

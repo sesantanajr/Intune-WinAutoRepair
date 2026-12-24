@@ -54,7 +54,7 @@ namespace WinAutoRepair.Core
     }
 
     // ---------------------------------------------------------------------------------------------------------
-    // Policy 1 - Enable automatic maintenance
+    // Enable automatic maintenance
     // ---------------------------------------------------------------------------------------------------------
     public sealed class AgentPolicy
     {
@@ -63,7 +63,7 @@ namespace WinAutoRepair.Core
         public bool VerboseLogging { get; set; }
     }
 
-    // Policy 3 - Run maintenance now
+    // Run maintenance now
     public sealed class OnDemandPolicy
     {
         public bool Enabled { get; set; }
@@ -72,7 +72,7 @@ namespace WinAutoRepair.Core
         public bool BypassSafeguards { get; set; }
     }
 
-    // Policy 2 - Maintenance schedule (also used by policy 7 - self-update)
+    // Maintenance schedule (self-update has one of its own)
     public sealed class SchedulePolicy
     {
         public bool Configured { get; set; }
@@ -123,7 +123,7 @@ namespace WinAutoRepair.Core
         }
     }
 
-    // Policy 4 - Power and network conditions
+    // Power and network conditions
     public sealed class SafeguardsPolicy
     {
         public bool Configured { get; set; }
@@ -131,17 +131,26 @@ namespace WinAutoRepair.Core
         public int MinBatteryPercent { get; set; } = 20; // 0 = no minimum
         public bool PauseOnBatterySaver { get; set; }
         public bool SkipDismOnMeteredNetwork { get; set; } = true;
+        public bool KeepAwake { get; set; } = true;
     }
 
-    // Policy 5 - System repair (DISM and SFC)
+    // Wait until nobody is using the device
+    public sealed class UserActivityPolicy
+    {
+        public bool Enabled { get; set; }
+        public int MaxWaitHours { get; set; } = 24; // 0 = no limit
+    }
+
+    // System repair (DISM and SFC)
     public sealed class RepairPolicy
     {
         public bool Configured { get; set; }
         public string RepairSource { get; set; } = string.Empty;
         public bool LimitAccess { get; set; }
+        public bool CheckFileSystem { get; set; }
     }
 
-    // Policy 6 - Disk cleanup
+    // Disk cleanup
     public sealed class CleanupPolicy
     {
         public bool Configured { get; set; }
@@ -156,6 +165,8 @@ namespace WinAutoRepair.Core
         public bool DriverPackages { get; set; }
         public bool ResetBase { get; set; }
         public int MinFileAgeDays { get; set; } = 2;
+        /// <summary>Full local paths that cleanup never touches, separated by ';'. See <see cref="PathExclusions"/>.</summary>
+        public string ExcludedPaths { get; set; } = string.Empty;
 
         public bool IsEnabled(CleanupGroup group)
         {
@@ -179,7 +190,15 @@ namespace WinAutoRepair.Core
         }
     }
 
-    // Policy 7 - Agent self-update
+    // Clean up when disk space is low
+    public sealed class LowDiskSpacePolicy
+    {
+        public bool Enabled { get; set; }
+        public int FreeSpaceThresholdGB { get; set; } = 10;
+        public int MinIntervalHours { get; set; } = 24;
+    }
+
+    // Agent self-update
     public sealed class SelfUpdatePolicy
     {
         public bool Enabled { get; set; }
@@ -205,6 +224,8 @@ namespace WinAutoRepair.Core
 
         // Derived / fixed behavior (not policy settings).
         public SelfUpdateSourceType SourceType => SelfUpdateDefaults.DetectSourceType(Source);
+        /// <summary>False for a text that names no source at all. It never stands for the official repository: only an empty one does.</summary>
+        public bool SourceIsValid => UpdateFeedResolver.IsValidSource(this);
         public bool RequireSignature => SignerThumbprintInvalid || !string.IsNullOrEmpty(SignerThumbprint);
         public bool CatchUpIfMissed => Schedule.CatchUpIfMissed;
     }
@@ -246,7 +267,7 @@ namespace WinAutoRepair.Core
         }
     }
 
-    // Policy 8 - Uninstall protection
+    // Uninstall protection
     public sealed class UninstallProtectionPolicy
     {
         private string _secret = string.Empty;
@@ -254,6 +275,8 @@ namespace WinAutoRepair.Core
         public bool Enabled { get; set; }
         public bool PasswordConfigured => _secret.Length > 0;
         public bool PasswordIsHash => _secret.StartsWith(WarConstants.PasswordHashPrefix, StringComparison.OrdinalIgnoreCase);
+        /// <summary>"sha256:" without a SHA-256 hash behind it: the protection stays on and no password opens it.</summary>
+        public bool PasswordHashInvalid => IsActive && PasswordIsHash && !ChecksumFile.IsValidSha256(PasswordHash);
         /// <summary>True when uninstalling requires a password (policy enabled with a non-empty password).</summary>
         public bool IsActive => Enabled && PasswordConfigured;
 
@@ -271,12 +294,13 @@ namespace WinAutoRepair.Core
 
             if (PasswordIsHash)
             {
-                string expectedHex = _secret.Substring(WarConstants.PasswordHashPrefix.Length).Trim();
                 string actualHex = EffectivePolicy.ComputeSha256Hex(supplied);
-                return FixedTimeEquals(actualHex.ToUpperInvariant(), expectedHex.ToUpperInvariant());
+                return FixedTimeEquals(actualHex.ToUpperInvariant(), PasswordHash.ToUpperInvariant());
             }
             return FixedTimeEquals(supplied, _secret);
         }
+
+        private string PasswordHash => _secret.Substring(WarConstants.PasswordHashPrefix.Length).Trim();
 
         private static bool FixedTimeEquals(string a, string b)
         {
@@ -296,12 +320,17 @@ namespace WinAutoRepair.Core
 
     public sealed class EffectivePolicy
     {
+        /// <summary>Settings that do not do what they seem to. Written to the log when the policy applies and shown by 'policy'.</summary>
+        public IReadOnlyList<string> Warnings => PolicyWarnings.Find(this);
+
         public AgentPolicy Agent { get; set; } = new AgentPolicy();
         public SchedulePolicy Schedule { get; set; } = new SchedulePolicy();
         public OnDemandPolicy OnDemand { get; set; } = new OnDemandPolicy();
         public SafeguardsPolicy Safeguards { get; set; } = new SafeguardsPolicy();
+        public UserActivityPolicy UserActivity { get; set; } = new UserActivityPolicy();
         public RepairPolicy Repair { get; set; } = new RepairPolicy();
         public CleanupPolicy Cleanup { get; set; } = new CleanupPolicy();
+        public LowDiskSpacePolicy LowDiskSpace { get; set; } = new LowDiskSpacePolicy();
         public SelfUpdatePolicy SelfUpdate { get; set; } = new SelfUpdatePolicy();
         public UninstallProtectionPolicy UninstallProtection { get; set; } = new UninstallProtectionPolicy();
 
@@ -431,37 +460,43 @@ namespace WinAutoRepair.Core
         {
             var list = new List<PolicySchemaField>
             {
-                // 1 - Enable automatic maintenance
+                // Enable automatic maintenance
                 new PolicySchemaField("", "Enabled", "Bool", false),
                 new PolicySchemaField("", "OperationMode", "Int", 1, 1, 4),
                 new PolicySchemaField("", "VerboseLogging", "Bool", false),
 
-                // 2 - Maintenance schedule
+                // Maintenance schedule
                 new PolicySchemaField("Schedule", "Configured", "Bool", false),
             };
             AddSchedule(list, "Schedule", new SchedulePolicy());
 
             list.AddRange(new[]
             {
-                // 3 - Run maintenance now
+                // Run maintenance now
                 new PolicySchemaField("OnDemand", "Enabled", "Bool", false),
                 new PolicySchemaField("OnDemand", "RunToken", "String", ""),
                 new PolicySchemaField("OnDemand", "Scope", "Int", 1, 1, 4),
                 new PolicySchemaField("OnDemand", "BypassSafeguards", "Bool", false),
 
-                // 4 - Power and network conditions
+                // Power and network conditions
                 new PolicySchemaField("Safeguards", "Configured", "Bool", false),
                 new PolicySchemaField("Safeguards", "RequireAcPower", "Bool", false),
                 new PolicySchemaField("Safeguards", "MinBatteryPercent", "Int", 20, 0, 100),
                 new PolicySchemaField("Safeguards", "PauseOnBatterySaver", "Bool", false),
                 new PolicySchemaField("Safeguards", "SkipDismOnMeteredNetwork", "Bool", true),
+                new PolicySchemaField("Safeguards", "KeepAwake", "Bool", true),
 
-                // 5 - System repair
+                // Wait until nobody is using the device
+                new PolicySchemaField("UserActivity", "Enabled", "Bool", false),
+                new PolicySchemaField("UserActivity", "MaxWaitHours", "Int", 24, 0, 168),
+
+                // System repair
                 new PolicySchemaField("Repair", "Configured", "Bool", false),
                 new PolicySchemaField("Repair", "RepairSource", "String", ""),
                 new PolicySchemaField("Repair", "LimitAccess", "Bool", false),
+                new PolicySchemaField("Repair", "CheckFileSystem", "Bool", false),
 
-                // 6 - Disk cleanup
+                // Disk cleanup
                 new PolicySchemaField("Cleanup", "Configured", "Bool", false),
                 new PolicySchemaField("Cleanup", "TempFiles", "Bool", true),
                 new PolicySchemaField("Cleanup", "BrowserCaches", "Bool", true),
@@ -474,8 +509,14 @@ namespace WinAutoRepair.Core
                 new PolicySchemaField("Cleanup", "DriverPackages", "Bool", false),
                 new PolicySchemaField("Cleanup", "ResetBase", "Bool", false),
                 new PolicySchemaField("Cleanup", "MinFileAgeDays", "Int", 2, 0, 30),
+                new PolicySchemaField("Cleanup", "ExcludedPaths", "String", ""),
 
-                // 7 - Agent self-update
+                // Clean up when disk space is low
+                new PolicySchemaField("LowDiskSpace", "Enabled", "Bool", false),
+                new PolicySchemaField("LowDiskSpace", "FreeSpaceThresholdGB", "Int", 10, 1, 500),
+                new PolicySchemaField("LowDiskSpace", "MinIntervalHours", "Int", 24, 1, 720),
+
+                // Agent self-update
                 new PolicySchemaField("SelfUpdate", "Enabled", "Bool", false),
                 new PolicySchemaField("SelfUpdate", "Source", "String", ""),
                 new PolicySchemaField("SelfUpdate", "TargetVersion", "String", ""),
@@ -485,7 +526,7 @@ namespace WinAutoRepair.Core
 
             list.AddRange(new[]
             {
-                // 8 - Uninstall protection
+                // Uninstall protection
                 new PolicySchemaField(WarConstants.UninstallProtectionKey, "Enabled", "Bool", false),
                 new PolicySchemaField(WarConstants.UninstallProtectionKey, "Password", "String", ""),
             });
@@ -497,19 +538,19 @@ namespace WinAutoRepair.Core
             provider = provider ?? new WindowsRegistryPolicyValueProvider();
             var p = new EffectivePolicy();
 
-            // 1 - Agent
+            // Automatic maintenance
             p.Agent.Enabled = ReadBool(provider, "", "Enabled", false);
             p.Agent.OperationMode = (AgentOperationMode)ReadInt(provider, "", "OperationMode", 1, 1, 4);
             p.Agent.VerboseLogging = ReadBool(provider, "", "VerboseLogging", false);
 
-            // 2 - Schedule (Not configured / Disabled = defaults)
+            // Schedule (Not configured / Disabled = defaults)
             if (ReadNullableBool(provider, "Schedule", "Configured") == true)
             {
                 p.Schedule.Configured = true;
                 ReadScheduleInto(provider, "Schedule", p.Schedule);
             }
 
-            // 3 - On demand
+            // Run maintenance now
             p.OnDemand.Enabled = ReadBool(provider, "OnDemand", "Enabled", false);
             if (p.OnDemand.Enabled)
             {
@@ -518,7 +559,7 @@ namespace WinAutoRepair.Core
                 p.OnDemand.BypassSafeguards = ReadBool(provider, "OnDemand", "BypassSafeguards", false);
             }
 
-            // 4 - Power and network conditions
+            // Power and network conditions
             if (ReadNullableBool(provider, "Safeguards", "Configured") == true)
             {
                 p.Safeguards.Configured = true;
@@ -526,17 +567,24 @@ namespace WinAutoRepair.Core
                 p.Safeguards.MinBatteryPercent = ReadInt(provider, "Safeguards", "MinBatteryPercent", 20, 0, 100);
                 p.Safeguards.PauseOnBatterySaver = ReadBool(provider, "Safeguards", "PauseOnBatterySaver", false);
                 p.Safeguards.SkipDismOnMeteredNetwork = ReadBool(provider, "Safeguards", "SkipDismOnMeteredNetwork", true);
+                p.Safeguards.KeepAwake = ReadBool(provider, "Safeguards", "KeepAwake", true);
             }
 
-            // 5 - Repair
+            // Wait until nobody is using the device
+            p.UserActivity.Enabled = ReadBool(provider, "UserActivity", "Enabled", false);
+            if (p.UserActivity.Enabled)
+                p.UserActivity.MaxWaitHours = ReadInt(provider, "UserActivity", "MaxWaitHours", 24, 0, 168);
+
+            // System repair
             if (ReadNullableBool(provider, "Repair", "Configured") == true)
             {
                 p.Repair.Configured = true;
                 p.Repair.RepairSource = ReadString(provider, "Repair", "RepairSource", "");
                 p.Repair.LimitAccess = ReadBool(provider, "Repair", "LimitAccess", false);
+                p.Repair.CheckFileSystem = ReadBool(provider, "Repair", "CheckFileSystem", false);
             }
 
-            // 6 - Cleanup
+            // Disk cleanup
             if (ReadNullableBool(provider, "Cleanup", "Configured") == true)
             {
                 CleanupPolicy c = p.Cleanup;
@@ -552,9 +600,18 @@ namespace WinAutoRepair.Core
                 c.DriverPackages = ReadBool(provider, "Cleanup", "DriverPackages", false);
                 c.ResetBase = ReadBool(provider, "Cleanup", "ResetBase", false);
                 c.MinFileAgeDays = ReadInt(provider, "Cleanup", "MinFileAgeDays", 2, 0, 30);
+                c.ExcludedPaths = ReadString(provider, "Cleanup", "ExcludedPaths", "");
             }
 
-            // 7 - Self-update
+            // Clean up when disk space is low
+            p.LowDiskSpace.Enabled = ReadBool(provider, "LowDiskSpace", "Enabled", false);
+            if (p.LowDiskSpace.Enabled)
+            {
+                p.LowDiskSpace.FreeSpaceThresholdGB = ReadInt(provider, "LowDiskSpace", "FreeSpaceThresholdGB", 10, 1, 500);
+                p.LowDiskSpace.MinIntervalHours = ReadInt(provider, "LowDiskSpace", "MinIntervalHours", 24, 1, 720);
+            }
+
+            // Agent self-update
             p.SelfUpdate.Enabled = ReadBool(provider, "SelfUpdate", "Enabled", false);
             if (p.SelfUpdate.Enabled)
             {
@@ -564,7 +621,7 @@ namespace WinAutoRepair.Core
                 ReadScheduleInto(provider, "SelfUpdate", p.SelfUpdate.Schedule);
             }
 
-            // 8 - Uninstall protection
+            // Uninstall protection
             p.UninstallProtection.Enabled = ReadBool(provider, WarConstants.UninstallProtectionKey, "Enabled", false);
             if (p.UninstallProtection.Enabled)
                 p.UninstallProtection.SetSecret(ReadString(provider, WarConstants.UninstallProtectionKey, "Password", ""));

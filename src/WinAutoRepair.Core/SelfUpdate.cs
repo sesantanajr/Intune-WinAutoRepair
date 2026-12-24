@@ -181,19 +181,37 @@ namespace WinAutoRepair.Core
             }
         }
 
+        /// <summary>
+        /// False when the text of the policy names no source. An update must never come from somewhere the administrator did
+        /// not choose, so a typo does not fall back to the official repository.
+        /// </summary>
+        public static bool IsValidSource(SelfUpdatePolicy policy)
+        {
+            switch (policy.SourceType)
+            {
+                case SelfUpdateSourceType.HttpsUrl: return IsHttps((policy.Source ?? string.Empty).Trim());
+                case SelfUpdateSourceType.FileShare: return true;
+                default: return GetGitHubRepository(policy) != null;
+            }
+        }
+
+        /// <summary>The repository (owner/name): the official one when the policy sets no source, null when the source is not one.</summary>
         public static string GetGitHubRepository(SelfUpdatePolicy policy)
         {
             string src = (policy.Source ?? string.Empty).Trim();
+            if (src.Length == 0) return WarConstants.DefaultGitHubRepository;
             if (src.StartsWith("https://github.com/", StringComparison.OrdinalIgnoreCase))
                 src = src.Substring("https://github.com/".Length).Trim('/');
             if (src.EndsWith(".git", StringComparison.OrdinalIgnoreCase))
                 src = src.Substring(0, src.Length - 4);
-            return RepoPattern.IsMatch(src) ? src : WarConstants.DefaultGitHubRepository;
+            return RepoPattern.IsMatch(src) ? src : null;
         }
 
         private static UpdateCandidate ResolveGitHub(SelfUpdatePolicy policy, IUpdateTransport transport, CancellationToken ct)
         {
             string repo = GetGitHubRepository(policy);
+            if (repo == null)
+                throw new InvalidOperationException($"the source '{policy.Source}' is not a GitHub repository (owner/repository), an https:// address or a folder.");
 
             // Every release publishes WinAutoRepair-update.json. It is read from github.com/.../releases/.../download/,
             // which does not count against the anonymous GitHub API limit of 60 requests per hour per IP address,
@@ -306,9 +324,12 @@ namespace WinAutoRepair.Core
             return ChecksumFile.FindHash(single, fileName);
         }
 
+        private static bool IsHttps(string url)
+            => Uri.TryCreate(url, UriKind.Absolute, out Uri u) && string.Equals(u.Scheme, "https", StringComparison.OrdinalIgnoreCase);
+
         public static void EnsureHttps(string url)
         {
-            if (!Uri.TryCreate(url, UriKind.Absolute, out Uri u) || !string.Equals(u.Scheme, "https", StringComparison.OrdinalIgnoreCase))
+            if (!IsHttps(url))
                 throw new InvalidOperationException($"Only HTTPS URLs are accepted for updates (received: '{url}').");
         }
     }
@@ -676,6 +697,7 @@ namespace WinAutoRepair.Core
 
         public static string DescribeSource(SelfUpdatePolicy su)
         {
+            if (!su.SourceIsValid) return $"'{su.Source}' (not a valid source)";
             switch (su.SourceType)
             {
                 case SelfUpdateSourceType.HttpsUrl: return "HTTPS " + su.Source;

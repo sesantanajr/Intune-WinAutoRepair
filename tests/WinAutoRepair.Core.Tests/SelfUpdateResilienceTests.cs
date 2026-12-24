@@ -22,6 +22,22 @@ namespace WinAutoRepair.Core.Tests
             Assert.Equal("InstallStarted", service.Run(rig.Policy, ByHand, checkOnly: false, CancellationToken.None).Outcome);
         }
 
+        [Theory]
+        [InlineData(@"server\share\WinAutoRepair")]
+        [InlineData("contoso")]
+        [InlineData("https://github.com/contoso/war-fork/releases/latest")]
+        public void A_Source_With_A_Typo_Never_Updates_From_The_Official_Repository(string source)
+        {
+            var rig = new UpdateRig(_work);
+            rig.Policy.SelfUpdate.Source = source;
+
+            SelfUpdateResult result = rig.Manager().Run(rig.Policy, ByHand, checkOnly: false, CancellationToken.None);
+
+            Assert.Equal("Failed", result.Outcome);
+            Assert.Contains(source, result.Detail);
+            Assert.Empty(rig.Transport.Downloads);
+        }
+
         [Fact]
         public void A_Clock_That_Was_Ahead_Once_Does_Not_Stop_The_Update_Checks()
         {

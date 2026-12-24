@@ -256,7 +256,7 @@ namespace WinAutoRepair.Core.Tests
             Assert.Equal(sha.ToUpperInvariant(), c.ExpectedSha256);
 
             Assert.Equal("contoso/war-fork", UpdateFeedResolver.GetGitHubRepository(new SelfUpdatePolicy { Source = "https://github.com/contoso/war-fork.git" }));
-            Assert.Equal(WarConstants.DefaultGitHubRepository, UpdateFeedResolver.GetGitHubRepository(new SelfUpdatePolicy { Source = "not a repo" }));
+            Assert.Equal(WarConstants.DefaultGitHubRepository, UpdateFeedResolver.GetGitHubRepository(new SelfUpdatePolicy { Source = " " }));
         }
 
         // ------------------------------------------------------------------ Self-update from end to end

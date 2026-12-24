@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- WinAutoRepair.adml (1.1, en-US) - https://github.com/sesantanajr/Intune-WinAutoRepair -->
-<policyDefinitionResources xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" revision="1.1" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+<!-- WinAutoRepair.adml (1.2, en-US) - https://github.com/sesantanajr/Intune-WinAutoRepair -->
+<policyDefinitionResources xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" revision="1.2" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
   <displayName>WinAutoRepair</displayName>
   <description>WinAutoRepair maintenance agent settings</description>
   <resources>
     <stringTable>
       <string id="SUPPORTED_WAR">Windows 11, version 24H2 or later, with the WinAutoRepair agent installed</string>
+      <string id="SUPPORTED_WAR_1_2">Windows 11, version 24H2 or later, with the WinAutoRepair agent 1.2 or later installed</string>
       <string id="WAR_Root">WinAutoRepair</string>
       <string id="WAR_Root_Help">Settings for the WinAutoRepair maintenance agent (Windows service running as SYSTEM). It repairs Windows with DISM and SFC and frees disk space, silently and on a schedule.</string>
       <string id="Mode_Full">Full: disk cleanup, then repair (DISM + SFC)</string>
@@ -25,7 +26,7 @@ Operation mode:
 
 Verbose logging adds every DISM/SFC output line and every cleaned folder to the log. Use it for troubleshooting only.
 
-Disabled or Not configured: no scheduled runs. The service stays installed and still processes "Run maintenance now", self-update and uninstall protection.
+Disabled or Not configured: no scheduled runs. The service stays installed and still processes "Run maintenance now", "Clean up when disk space is low", self-update and uninstall protection.
 
 Logs: %ProgramData%\Microsoft\IntuneManagementExtension\Logs\WinAutoRepair.log (CMTrace format) and WinAutoRepair-Summary.json. Events: Application log, source WinAutoRepair.
 
@@ -72,7 +73,7 @@ Enabled: each new value of "Run token" starts exactly one run per device. To run
 
 Scope: what the run does (same options as Operation mode).
 
-Ignore power and network conditions: runs even on battery below the minimum, with Battery Saver on, on a metered network, with a restart pending, or with less than 1 GB free on the system drive. Use it for urgent incidents only.
+Ignore the conditions: runs even on battery below the minimum, with Battery Saver on, on a metered network, while somebody is using the device, with a restart pending, or with less than 1 GB free on the system drive. Use it for urgent incidents only.
 
 Disabled or Not configured: no on-demand runs.
 
@@ -81,21 +82,36 @@ Typical use: assign to a group of affected devices, set a token, and check WinAu
       <string id="WAR_Safeguards_Help">Conditions a laptop or tablet must meet before maintenance or a self-update starts. Desktops without a battery always run.
 
 Enabled: uses the values below.
-Disabled or Not configured: runs on battery when the charge is at least 20%, does not wait for Battery Saver, and does not download DISM repair files on metered networks.
+Disabled or Not configured: runs on battery when the charge is at least 20%, does not wait for Battery Saver, does not download DISM repair files on metered networks, and keeps the device awake while maintenance runs on AC power.
 
 Require AC power: waits until the charger is connected.
 Minimum battery charge: on battery, waits until the charge reaches this value (0 = no minimum).
 Pause while Battery Saver is on: waits while Windows Battery Saver (Energy Saver) is on.
 Do not download repair files on metered networks: on a metered connection (cellular, hotspot, or a Wi-Fi/Ethernet network marked as metered), DISM only scans (/ScanHealth) instead of downloading repair content. A local repair source configured in "System repair" is still used. Self-update never downloads on a metered network, whatever this setting says.
 
-A deferred run starts automatically when the condition clears (plugging in the charger wakes the service immediately). Deferrals are logged once and raise event 1003.</string>
+Keep the device awake during maintenance (agent 1.2 or later): while a run is in progress on AC power, Windows does not go to sleep by itself. Closing the lid or choosing Sleep still works, and on battery the device sleeps as usual.
+
+A deferred run starts automatically when the condition clears (plugging in the charger wakes the service immediately). With catch-up off in "Maintenance schedule", a scheduled run that is still deferred 20 minutes after its start time waits for the next one. Deferrals are logged once and raise event 1003.</string>
+      <string id="WAR_UserActivity">Wait until nobody is using the device</string>
+      <string id="WAR_UserActivity_Help">Holds maintenance back while somebody is using the device, so DISM, SFC and disk cleanup do not slow them down.
+
+Enabled: a run that is due waits while a user is signed in with an unlocked session, at the device or through Remote Desktop. It starts when the device has been locked, signed out or disconnected for 5 minutes. A device where nobody is signed in does not wait.
+
+Longest wait: after this number of hours the run starts even if the device is still in use, so a device that is never left alone also gets its maintenance. 0 = wait without a limit.
+
+It applies to scheduled, catch-up, on-demand and triggered runs, to runs that resume after a restart, and to "Clean up when disk space is low". A scheduled run that waits here is not a missed run, even with catch-up off. An on-demand run that ignores the conditions does not wait, and self-update does not wait either.
+
+A run that has started continues when somebody comes back: DISM and SFC run at low priority and must not be cut short.
+
+Disabled or Not configured: a run starts when it is due, also while somebody is using the device.</string>
       <string id="WAR_Repair">System repair (DISM and SFC)</string>
       <string id="WAR_Repair_Help">Where DISM gets the files it needs to repair the Windows component store.
 
 Every repair runs, in order:
-1. DISM /Online /Cleanup-Image /RestoreHealth: repairs the component store (WinSxS).
-2. SFC /scannow: repairs protected system files from the repaired store.
-3. A second SFC pass when the first one repaired files or could not repair all of them.
+1. With "Check the file system first": chkdsk /scan, an online check of the system drive.
+2. DISM /Online /Cleanup-Image /RestoreHealth: repairs the component store (WinSxS).
+3. SFC /scannow: repairs protected system files from the repaired store.
+4. A second SFC pass when the first one repaired files or could not repair all of them, unless a restart has to finish the first one.
 If a restart is pending, the repair is deferred and runs automatically after the next boot.
 
 Enabled: uses the repair source below.
@@ -107,7 +123,9 @@ Repair source: a mounted or shared image of the same Windows build and edition, 
   \\server\share\mount\Windows
 Separate several sources with a semicolon.
 
-Use only the repair source: adds /LimitAccess so DISM never contacts Windows Update. Use it on networks without internet access.</string>
+Use only the repair source: adds /LimitAccess so DISM never contacts Windows Update. Use it on networks without internet access, together with a repair source.
+
+Check the file system first (agent 1.2 or later): corrupt system files are sometimes the consequence of a damaged file system. chkdsk /scan repairs what it can while Windows runs. When the drive needs an offline repair, the agent reports a warning with the command to run and never schedules a restart. Not used with the operation mode "Audit only".</string>
       <string id="WAR_Cleanup">Disk cleanup</string>
       <string id="WAR_Cleanup_Help">What disk cleanup removes. It cleans every user profile on the device, not only the profile of the account running it, and never follows symbolic links or junctions. Files in use are skipped.
 
@@ -125,7 +143,24 @@ Groups:
 - Old driver packages: older versions of drivers in the driver store.
 - Reset base: adds /ResetBase to the component cleanup. Frees more space, but installed updates can no longer be uninstalled.
 
-Minimum file age: temporary, cache and log files newer than this number of days are kept (0 = any age). Thumbnail and icon caches are rebuilt by Windows and are always cleaned.</string>
+Minimum file age: temporary, cache and log files newer than this number of days are kept (0 = any age). Thumbnail and icon caches are rebuilt by Windows and are always cleaned.
+
+Never clean (agent 1.2 or later): full paths of folders or files that cleanup leaves alone, separated by semicolons. * and ? match inside one name. %USERPROFILE%, %LOCALAPPDATA%, %APPDATA% and %TEMP% stand for the folders of every user. For example:
+  C:\Windows\Temp\Contoso;%LOCALAPPDATA%\Temp\ContosoApp;C:\Windows\Temp\*.trace
+The parts of Windows Disk Cleanup that work in an excluded folder are skipped. The component store cleanup is not affected.</string>
+      <string id="WAR_LowDiskSpace">Clean up when disk space is low</string>
+      <string id="WAR_LowDiskSpace_Help">Starts a disk cleanup outside the schedule when the system drive runs out of space.
+
+Enabled: when the free space of the system drive is below the threshold, the agent cleans the groups selected in "Disk cleanup" (or its defaults). It does not run DISM or SFC repairs. It works even when "Enable automatic maintenance" is not enabled, and it does nothing while the operation mode is "Audit only".
+
+Free space threshold: in GB (1-500).
+Minimum time between cleanups: hours to wait after any cleanup before another one starts for this reason (1-720), so a drive that stays full is not cleaned over and over.
+
+When the drive is still below the threshold after the cleanup, something else is using the space: the agent raises event 1001 with the free space, once per cleanup.
+
+The cleanup follows "Power and network conditions" and "Wait until nobody is using the device". It does not change the result of the last maintenance run that the Intune compliance and remediation scripts read; "WinAutoRepair.exe history" and the log show it.
+
+Disabled or Not configured: disk cleanup runs only as part of maintenance.</string>
       <string id="SU_Freq_Daily">Daily</string>
       <string id="SU_Freq_Weekly">Weekly (on the checked days)</string>
       <string id="SU_Freq_Biweekly">Every two weeks (on the checked days)</string>
@@ -147,11 +182,12 @@ Source (leave empty for the official releases on GitHub):
 - owner/repository or https://github.com/owner/repository: latest release of a GitHub repository (for example a fork).
 - https://server/path/WinAutoRepair-update.json or https://server/path/WinAutoRepair.msi: your own web server (HTTPS only).
 - \\server\share\WinAutoRepair or D:\Packages: a file share or local folder with the MSI and SHA256SUMS.txt (or WinAutoRepair.msi.sha256).
+Any other text is refused: the agent does not use a source that you did not choose.
 Downloads use the device's WinHTTP proxy (netsh winhttp set proxy) with the computer account's credentials; without one, automatic proxy detection.
 
-Pin to version: installs exactly this version (for example 1.1.1) and stays on it. Empty = latest stable.
+Pin to version: installs exactly this version (for example 1.2.0) and stays on it. Empty = latest stable.
 
-Signer certificate thumbprint: when set, only an MSI with a valid Authenticode signature from this certificate is installed. Required when the source publishes no SHA-256 hash for the package.
+Signer certificate thumbprint: the 40 hexadecimal digits that Windows shows for the certificate. When set, only an MSI with a valid Authenticode signature from this certificate is installed; a text that is not a thumbprint blocks every update until it is corrected. Required when the source publishes no SHA-256 hash for the package.
 
 Every package is checked before installation: the SHA-256 hash published with it (WinAutoRepair-update.json, SHA256SUMS.txt or a .sha256 file) or, without a hash, the pinned signer certificate; the MSI's ProductName and UpgradeCode; and a version newer than the installed one (or equal to the pinned version). A package with neither a hash nor a pinned signer is rejected. The MSI is staged in C:\Program Files\WinAutoRepair\Updates, which only SYSTEM and Administrators can write to. The update waits while maintenance runs, follows the battery settings of "Power and network conditions", never uses a metered network, and is confirmed after the service restarts (events 1030-1034). Installing an older version is never allowed.</string>
       <string id="WAR_UninstallProtection">Uninstall protection</string>
@@ -197,17 +233,22 @@ The service restricts this registry key to SYSTEM and Administrators (read only)
       <presentation id="WAR_OnDemand">
         <textBox refId="RunToken"><label>Run token (change it to run again):</label></textBox>
         <dropdownList refId="Scope" noSort="true" defaultItem="0">Scope:</dropdownList>
-        <checkBox refId="BypassSafeguards" defaultChecked="false">Ignore power and network conditions for this run</checkBox>
+        <checkBox refId="BypassSafeguards" defaultChecked="false">Ignore the conditions for this run (power, network, device in use)</checkBox>
       </presentation>
       <presentation id="WAR_Safeguards">
         <checkBox refId="RequireAcPower" defaultChecked="false">Require AC power</checkBox>
         <decimalTextBox refId="MinBatteryPercent" defaultValue="20" spinStep="1">Minimum battery charge on battery, % (0-100, 0 = no minimum):</decimalTextBox>
         <checkBox refId="PauseOnBatterySaver" defaultChecked="false">Pause while Battery Saver is on</checkBox>
         <checkBox refId="SkipDismOnMeteredNetwork" defaultChecked="true">Do not download repair files on metered networks</checkBox>
+        <checkBox refId="KeepAwake" defaultChecked="true">Keep the device awake during maintenance (on AC power)</checkBox>
+      </presentation>
+      <presentation id="WAR_UserActivity">
+        <decimalTextBox refId="MaxWaitHours" defaultValue="24" spinStep="1">Longest wait, in hours (0-168, 0 = no limit):</decimalTextBox>
       </presentation>
       <presentation id="WAR_Repair">
         <textBox refId="RepairSource"><label>Repair source (optional):</label></textBox>
         <checkBox refId="LimitAccess" defaultChecked="false">Use only the repair source (never Windows Update)</checkBox>
+        <checkBox refId="CheckFileSystem" defaultChecked="false">Check the file system first (chkdsk /scan on the system drive)</checkBox>
       </presentation>
       <presentation id="WAR_Cleanup">
         <checkBox refId="TempFiles" defaultChecked="true">Temporary files</checkBox>
@@ -221,6 +262,11 @@ The service restricts this registry key to SYSTEM and Administrators (read only)
         <checkBox refId="DriverPackages" defaultChecked="false">Old driver packages</checkBox>
         <checkBox refId="ResetBase" defaultChecked="false">Reset base of the component store (updates can no longer be uninstalled)</checkBox>
         <decimalTextBox refId="MinFileAgeDays" defaultValue="2" spinStep="1">Keep temporary, cache and log files newer than N days (0-30):</decimalTextBox>
+        <textBox refId="ExcludedPaths"><label>Never clean these folders or files (full paths separated by ;):</label></textBox>
+      </presentation>
+      <presentation id="WAR_LowDiskSpace">
+        <decimalTextBox refId="FreeSpaceThresholdGB" defaultValue="10" spinStep="1">Free space threshold on the system drive, in GB (1-500):</decimalTextBox>
+        <decimalTextBox refId="MinIntervalHours" defaultValue="24" spinStep="1">Minimum time between cleanups, in hours (1-720):</decimalTextBox>
       </presentation>
       <presentation id="WAR_SelfUpdate">
         <textBox refId="Source"><label>Source (empty = official GitHub releases):</label></textBox>

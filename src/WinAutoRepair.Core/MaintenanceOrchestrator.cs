@@ -149,6 +149,8 @@ namespace WinAutoRepair.Core
                 _log.Write("Policy", $"Policy applied (maintenance {(policy.Agent.Enabled ? "enabled" : "standby")}, mode {policy.Agent.OperationMode}, " +
                                      $"schedule {ScheduleCalculator.DescribeSchedule(policy.Schedule)}, cleanup [{string.Join(", ", policy.Cleanup.EnabledGroups())}], " +
                                      $"self-update {(policy.SelfUpdate.Enabled ? "on" : "off")}, uninstall protection {(policy.UninstallProtection.IsActive ? "on" : "off")}).");
+                foreach (string warning in policy.Warnings)
+                    _log.Write("Policy", warning, WarLogSeverity.Warning);
             }
 
             // Another process (for example 'WinAutoRepair.exe run' in a console) owns the cycle right now.
