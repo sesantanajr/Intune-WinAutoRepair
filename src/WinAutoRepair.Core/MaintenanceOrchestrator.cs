@@ -75,6 +75,8 @@ namespace WinAutoRepair.Core
         private readonly OccurrenceCoverage _coverage;
 
         private long _lastWakeTicks; // uptime of the last wake-up; 0 = none since the restart
+        private bool _inBootGrace;    // the last evaluation found something that waits for the delay after a boot or wake-up
+        private TimeSpan? _lastInUse; // uptime when somebody was last seen using the device
 
         public MaintenanceOrchestrator(
             IStateStore state,
@@ -103,8 +105,15 @@ namespace WinAutoRepair.Core
         /// <summary>Records the policy in use and returns the cycle that is due, or null.</summary>
         public PendingCyclePlan SyncPolicyAndEvaluate(EffectivePolicy policy)
         {
+            if (policy.UserActivity.Enabled && _inspector.IsUserActive()) _lastInUse = _inspector.Uptime;
+
+            _inBootGrace = false;
             PendingCyclePlan plan = Evaluate(policy);
-            if (plan == null) _state.DeleteValue("LastDeferredReason"); // nothing is waiting any more
+            if (plan == null)
+            {
+                _state.DeleteValue("LastDeferredReason"); // nothing is waiting any more
+                if (!_inBootGrace) _state.DeleteValue("UserWaitSinceUtc");
+            }
             return plan;
         }
 
@@ -255,10 +264,11 @@ namespace WinAutoRepair.Core
             if (occurrence == null || utcNow < occurrence.DueUtc)
                 return null;
 
+            bool waitedForUser = WaitedForUser(occurrence.Utc);
             bool isOnTime = (utcNow - occurrence.DueUtc).TotalMinutes <= EngineDefaults.OnTimeToleranceMinutes;
             if (!isOnTime)
             {
-                if (!policy.Schedule.CatchUpIfMissed)
+                if (!policy.Schedule.CatchUpIfMissed && !waitedForUser)
                 {
                     _log.Write("Schedule", $"Occurrence {occurrence.Local:yyyy-MM-dd HH:mm} was missed and catch-up is off. Waiting for the next one.", WarLogSeverity.Warning);
                     _coverage.Advance(occurrence.Utc);
@@ -281,7 +291,7 @@ namespace WinAutoRepair.Core
 
             return new PendingCyclePlan
             {
-                Reason = isOnTime ? "Scheduled" : "CatchUp",
+                Reason = isOnTime || waitedForUser ? "Scheduled" : "CatchUp",
                 EffectiveMode = policy.Agent.OperationMode,
                 ScheduledOccurrenceUtc = occurrence.Utc
             };
@@ -343,9 +353,38 @@ namespace WinAutoRepair.Core
             if (plan.BypassSafeguards) return false;
             PowerSnapshot power = _inspector.GetPowerStatus();
             string reason = PowerGate.Evaluate(policy.Safeguards, power);
-            if (reason == null) return false;
+            if (reason == null) return !plan.FromConsole && IsWaitingForUser(policy.UserActivity, plan);
 
-            RecordDeferral(policy, plan, reason, $"battery at {power.BatteryPercent}%");
+            string next = plan.Reason == "Scheduled" && !policy.Schedule.CatchUpIfMissed && !WaitedForUser(plan.ScheduledOccurrenceUtc)
+                ? $"It starts if the condition clears within {EngineDefaults.OnTimeToleranceMinutes} minutes of the start time (catch-up is off)."
+                : "It starts automatically when the condition clears.";
+            RecordDeferral(plan, reason, $" (battery at {power.BatteryPercent}%)", next);
+            return true;
+        }
+
+        /// <summary>An occurrence that waited for the user was not missed: the policy sets how long it may wait.</summary>
+        private bool WaitedForUser(DateTime? occurrenceUtc) => occurrenceUtc.HasValue && _state.GetUtcDate("UserWaitOccurrenceUtc") == occurrenceUtc;
+
+        private bool IsWaitingForUser(UserActivityPolicy policy, PendingCyclePlan plan)
+        {
+            bool inUse = _lastInUse.HasValue && _inspector.Uptime - _lastInUse.Value < TimeSpan.FromMinutes(EngineDefaults.UserAwayMinutes);
+            if (!policy.Enabled || !inUse) return false;
+
+            DateTime now = _inspector.UtcNow;
+            DateTime since = _state.GetUtcDate("UserWaitSinceUtc") ?? now;
+            if (since > now) since = now; // recorded while the clock was ahead
+            DateTime latest = since.AddHours(policy.MaxWaitHours);
+            if (policy.MaxWaitHours > 0 && now >= latest)
+            {
+                _log.Write("Safeguards", $"The device is still in use after {policy.MaxWaitHours} hours, the longest wait of the policy. Maintenance starts anyway.", WarLogSeverity.Warning);
+                return false;
+            }
+
+            _state.SetUtcDate("UserWaitSinceUtc", since);
+            _state.SetUtcDate("UserWaitOccurrenceUtc", plan.ScheduledOccurrenceUtc);
+            RecordDeferral(plan, "somebody is using the device", "",
+                $"It starts when the device has been left alone for {EngineDefaults.UserAwayMinutes} minutes" +
+                (policy.MaxWaitHours > 0 ? $", or on {_inspector.ToLocal(latest):yyyy-MM-dd HH:mm} at the latest." : "."));
             return true;
         }
 
@@ -387,6 +426,7 @@ namespace WinAutoRepair.Core
                 _state.DeleteValue("DeferredOccurrenceUtc");
             }
             _state.DeleteValue("LastDeferredReason");
+            _state.DeleteValue("UserWaitSinceUtc");
 
             string resumeTag = plan.IsResume ? $" | resume attempt {plan.ResumeAttemptNumber}/{EngineDefaults.MaxResumeAttempts}" : "";
             _log.Write("Engine", $"==== WinAutoRepair {WarConstants.Version} maintenance started | reason: {plan.Reason} | mode: {plan.EffectiveMode}{resumeTag} ====");
@@ -675,14 +715,15 @@ namespace WinAutoRepair.Core
             long uptime = _inspector.Uptime.Ticks;
             var sinceBootOrWake = new TimeSpan(uptime - Math.Min(uptime, Volatile.Read(ref _lastWakeTicks)));
             remaining = TimeSpan.FromMinutes(EngineDefaults.BootDelayMinutes) - sinceBootOrWake;
-            return remaining <= TimeSpan.Zero;
+            _inBootGrace = remaining > TimeSpan.Zero;
+            return !_inBootGrace;
         }
 
-        private void RecordDeferral(EffectivePolicy policy, PendingCyclePlan plan, string reason, string detail)
+        private void RecordDeferral(PendingCyclePlan plan, string reason, string detail, string next)
         {
             if (plan.FromConsole)
             {
-                _log.Write("Safeguards", $"Maintenance not started: {reason} ({detail}). Add --force to run anyway.", WarLogSeverity.Warning);
+                _log.Write("Safeguards", $"Maintenance not started: {reason}{detail}. Add --force to run anyway.", WarLogSeverity.Warning);
                 return;
             }
 
@@ -690,10 +731,7 @@ namespace WinAutoRepair.Core
             _state.SetString("LastDeferredReason", $"{_inspector.LocalNow:yyyy-MM-dd HH:mm} - {reason}");
             if (prev.EndsWith(reason, StringComparison.Ordinal)) return; // do not repeat it in the log every 30 s
 
-            string next = plan.Reason == "Scheduled" && !policy.Schedule.CatchUpIfMissed
-                ? $"It starts if the condition clears within {EngineDefaults.OnTimeToleranceMinutes} minutes of the start time (catch-up is off)."
-                : "It starts automatically when the condition clears.";
-            _log.Write("Safeguards", $"Maintenance deferred: {reason} ({detail}). {next}", WarLogSeverity.Warning);
+            _log.Write("Safeguards", $"Maintenance deferred: {reason}{detail}. {next}", WarLogSeverity.Warning);
             _log.WriteEvent(1003, $"WinAutoRepair: maintenance deferred - {reason}.", EventLogEntryType.Warning);
         }
 

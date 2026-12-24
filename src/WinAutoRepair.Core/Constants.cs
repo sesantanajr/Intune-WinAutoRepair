@@ -158,5 +158,6 @@ namespace WinAutoRepair.Core
         public const int ComponentCleanupMinIntervalDays = 7;
         public const int MinFreeSpaceForRepairMB = 1024;
         public const int OnTimeToleranceMinutes = 20;
+        public const int UserAwayMinutes = 5;
     }
 }

@@ -31,11 +31,13 @@ namespace WinAutoRepair.Core.Tests
         public bool Metered { get; set; }
         public long FreeBytes { get; set; } = 40L * 1024 * 1024 * 1024;
         public List<string> PendingReboot { get; set; } = new List<string>();
+        public bool UserActive { get; set; }
 
         public PowerSnapshot GetPowerStatus() => Power;
         public bool IsMeteredNetwork() => Metered;
         public long GetSystemDriveFreeBytes() => FreeBytes;
         public IReadOnlyList<string> GetPendingRebootReasons() => PendingReboot;
+        public bool IsUserActive() => UserActive;
     }
 
     public sealed class FakeToolExecutor : IToolExecutor

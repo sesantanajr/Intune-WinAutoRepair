@@ -69,7 +69,7 @@ namespace WinAutoRepair.Core.Tests
             StartService();
         }
 
-        /// <summary>Lets the service work for a while. Returns every cycle it started, as "reason local-start-time".</summary>
+        /// <summary>Lets the service work for a while. Returns every cycle that started, as "reason local-start-time".</summary>
         public List<string> Live(TimeSpan time, int stepMinutes = 5)
         {
             var runs = new List<string>();
@@ -77,11 +77,8 @@ namespace WinAutoRepair.Core.Tests
             for (TimeSpan passed = TimeSpan.Zero; passed < time; passed += step)
             {
                 PendingCyclePlan plan = Engine.SyncPolicyAndEvaluate(Policy);
-                if (plan != null)
-                {
+                if (plan != null && Engine.TryExecuteCycle(Policy, plan, CancellationToken.None, out _))
                     runs.Add(string.Format(CultureInfo.InvariantCulture, "{0} {1:yyyy-MM-dd HH:mm}", plan.Reason, Inspector.LocalNow));
-                    Engine.ExecuteCycle(Policy, plan, CancellationToken.None);
-                }
                 Pass(step);
             }
             return runs;

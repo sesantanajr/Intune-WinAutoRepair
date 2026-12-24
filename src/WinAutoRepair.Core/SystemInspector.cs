@@ -35,6 +35,8 @@ namespace WinAutoRepair.Core
         bool IsMeteredNetwork();
         long GetSystemDriveFreeBytes();
         IReadOnlyList<string> GetPendingRebootReasons();
+        /// <summary>True while somebody is signed in with an unlocked session, at the device or through Remote Desktop.</summary>
+        bool IsUserActive();
     }
 
     /// <summary>Single decision point for power conditions (maintenance and self-update).</summary>
@@ -226,6 +228,8 @@ namespace WinAutoRepair.Core
             return reasons;
         }
 
+        public bool IsUserActive() => IsWindows && UserSessions.IsAnyInUse();
+
         /// <summary>True when this process runs as LocalSystem (the service), false in an administrator console.</summary>
         public static bool IsRunningAsSystem()
         {
@@ -262,6 +266,70 @@ namespace WinAutoRepair.Core
             }
             try { return Process.GetProcessesByName("TiWorker").Length > 0; }
             catch { return false; }
+        }
+    }
+
+    /// <summary>Who is signed in, as Remote Desktop Services sees it (the console of the device is one of its sessions).</summary>
+    internal static class UserSessions
+    {
+        private const int WTSActive = 0;
+        private const int WTSSessionInfoEx = 25;
+        private const int WTS_SESSIONSTATE_UNLOCK = 1;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WTS_SESSION_INFO
+        {
+            public int SessionId;
+            public IntPtr WinStationName;
+            public int State;
+        }
+
+        /// <summary>WTSINFOEXW with WTSINFOEX_LEVEL1_W, up to the user name. The union starts at the alignment of its dates.</summary>
+        [StructLayout(LayoutKind.Explicit, CharSet = CharSet.Unicode)]
+        private struct WTSINFOEX
+        {
+            [FieldOffset(0)] public int Level;
+            [FieldOffset(12)] public int SessionState;
+            [FieldOffset(16)] public int SessionFlags;
+            [FieldOffset(86)] public char FirstCharOfUserName;
+        }
+
+        [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool WTSEnumerateSessionsW(IntPtr server, int reserved, int version, out IntPtr sessions, out int count);
+
+        [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool WTSQuerySessionInformationW(IntPtr server, int sessionId, int infoClass, out IntPtr buffer, out int bytes);
+
+        [DllImport("wtsapi32.dll")]
+        private static extern void WTSFreeMemory(IntPtr memory);
+
+        public static bool IsAnyInUse()
+        {
+            if (!WTSEnumerateSessionsW(IntPtr.Zero, 0, 1, out IntPtr sessions, out int count)) return false;
+            try
+            {
+                int size = Marshal.SizeOf<WTS_SESSION_INFO>();
+                for (int i = 0; i < count; i++)
+                {
+                    var session = Marshal.PtrToStructure<WTS_SESSION_INFO>(IntPtr.Add(sessions, i * size));
+                    if (session.State == WTSActive && IsUnlocked(session.SessionId)) return true;
+                }
+                return false;
+            }
+            finally { WTSFreeMemory(sessions); }
+        }
+
+        /// <summary>A session at the sign-in screen has no user; a locked one, or one that Windows cannot tell, does not count.</summary>
+        private static bool IsUnlocked(int sessionId)
+        {
+            if (!WTSQuerySessionInformationW(IntPtr.Zero, sessionId, WTSSessionInfoEx, out IntPtr buffer, out int bytes)) return false;
+            try
+            {
+                if (bytes < Marshal.SizeOf<WTSINFOEX>()) return false;
+                var info = Marshal.PtrToStructure<WTSINFOEX>(buffer);
+                return info.Level == 1 && info.SessionState == WTSActive && info.SessionFlags == WTS_SESSIONSTATE_UNLOCK && info.FirstCharOfUserName != '\0';
+            }
+            finally { WTSFreeMemory(buffer); }
         }
     }
 
