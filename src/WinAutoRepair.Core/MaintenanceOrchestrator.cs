@@ -100,7 +100,15 @@ namespace WinAutoRepair.Core
             _log.Write("Service", "Power event (resume from sleep, hibernation or Fast Startup).", WarLogSeverity.Verbose);
         }
 
+        /// <summary>Records the policy in use and returns the cycle that is due, or null.</summary>
         public PendingCyclePlan SyncPolicyAndEvaluate(EffectivePolicy policy)
+        {
+            PendingCyclePlan plan = Evaluate(policy);
+            if (plan == null) _state.DeleteValue("LastDeferredReason"); // nothing is waiting any more
+            return plan;
+        }
+
+        private PendingCyclePlan Evaluate(EffectivePolicy policy)
         {
             DateTime utcNow = _inspector.UtcNow;
 
@@ -277,8 +285,17 @@ namespace WinAutoRepair.Core
             };
         }
 
+        /// <summary>Runs a cycle. Returns 0 (also when it could not start), 1 when it failed or 1223 when it was cancelled.</summary>
         public int ExecuteCycle(EffectivePolicy policy, PendingCyclePlan plan, CancellationToken serviceShutdownCt)
         {
+            TryExecuteCycle(policy, plan, serviceShutdownCt, out int exitCode);
+            return exitCode;
+        }
+
+        /// <returns>False when the cycle did not start: a condition holds it back, or another process runs one.</returns>
+        public bool TryExecuteCycle(EffectivePolicy policy, PendingCyclePlan plan, CancellationToken serviceShutdownCt, out int exitCode)
+        {
+            exitCode = 0;
             Mutex globalMutex = null;
             if (_useGlobalMutex)
             {
@@ -298,13 +315,15 @@ namespace WinAutoRepair.Core
                 {
                     globalMutex?.Dispose();
                     _log.Write("Engine", "A maintenance cycle is already running on this device.", WarLogSeverity.Warning);
-                    return 0;
+                    return false;
                 }
             }
 
             try
             {
-                return ExecuteCycleCore(policy, plan, serviceShutdownCt);
+                if (IsHeldBack(policy, plan)) return false;
+                exitCode = ExecuteCycleCore(policy, plan, serviceShutdownCt);
+                return true;
             }
             finally
             {
@@ -316,19 +335,20 @@ namespace WinAutoRepair.Core
             }
         }
 
+        /// <summary>The conditions of the policy for starting a cycle right now.</summary>
+        private bool IsHeldBack(EffectivePolicy policy, PendingCyclePlan plan)
+        {
+            if (plan.BypassSafeguards) return false;
+            PowerSnapshot power = _inspector.GetPowerStatus();
+            string reason = PowerGate.Evaluate(policy.Safeguards, power);
+            if (reason == null) return false;
+
+            RecordDeferral(policy, plan, reason, $"battery at {power.BatteryPercent}%");
+            return true;
+        }
+
         private int ExecuteCycleCore(EffectivePolicy policy, PendingCyclePlan plan, CancellationToken serviceShutdownCt)
         {
-            if (!plan.BypassSafeguards)
-            {
-                PowerSnapshot power = _inspector.GetPowerStatus();
-                string powerBlock = PowerGate.Evaluate(policy.Safeguards, power);
-                if (powerBlock != null)
-                {
-                    RecordDeferral(powerBlock, logWarning: true, detail: $"battery at {power.BatteryPercent}%");
-                    return 0;
-                }
-            }
-
             DateTime startUtc = _inspector.UtcNow;
             var cycleSw = Stopwatch.StartNew();
 
@@ -656,19 +676,23 @@ namespace WinAutoRepair.Core
             return remaining <= TimeSpan.Zero;
         }
 
-        private void RecordDeferral(string reason, bool logWarning, string detail = null)
+        private void RecordDeferral(EffectivePolicy policy, PendingCyclePlan plan, string reason, string detail)
         {
+            if (plan.FromConsole)
+            {
+                _log.Write("Safeguards", $"Maintenance not started: {reason} ({detail}). Add --force to run anyway.", WarLogSeverity.Warning);
+                return;
+            }
+
             string prev = _state.GetString("LastDeferredReason", "");
             _state.SetString("LastDeferredReason", $"{_inspector.LocalNow:yyyy-MM-dd HH:mm} - {reason}");
+            if (prev.EndsWith(reason, StringComparison.Ordinal)) return; // do not repeat it in the log every 30 s
 
-            // Same reason as last time: do not repeat it in the log every 30 s
-            if (!prev.EndsWith(reason, StringComparison.Ordinal))
-            {
-                string extra = string.IsNullOrEmpty(detail) ? "" : $" ({detail})";
-                _log.Write("Safeguards", $"Maintenance deferred: {reason}{extra}. It starts automatically when the condition clears.", logWarning ? WarLogSeverity.Warning : WarLogSeverity.Info);
-                if (logWarning)
-                    _log.WriteEvent(1003, $"WinAutoRepair: maintenance deferred - {reason}.", EventLogEntryType.Warning);
-            }
+            string next = plan.Reason == "Scheduled" && !policy.Schedule.CatchUpIfMissed
+                ? $"It starts if the condition clears within {EngineDefaults.OnTimeToleranceMinutes} minutes of the start time (catch-up is off)."
+                : "It starts automatically when the condition clears.";
+            _log.Write("Safeguards", $"Maintenance deferred: {reason} ({detail}). {next}", WarLogSeverity.Warning);
+            _log.WriteEvent(1003, $"WinAutoRepair: maintenance deferred - {reason}.", EventLogEntryType.Warning);
         }
 
         private static string BuildSummaryLine(IReadOnlyList<StepExecutionResult> steps)

@@ -46,6 +46,7 @@ namespace WinAutoRepair.Agent
         private CmTraceLogger _log;
         private MaintenanceOrchestrator _orchestrator;
         private SelfUpdateManager _selfUpdate;
+        private AgentLoop _loop;
 
         public WinAutoRepairService()
         {
@@ -85,6 +86,7 @@ namespace WinAutoRepair.Agent
             try { _selfUpdate.ReconcileAfterStart(); }
             catch (Exception ex) { _log.Write("SelfUpdate", $"Could not reconcile the self-update: {ex.Message}", WarLogSeverity.Warning); }
 
+            _loop = new AgentLoop(() => PolicyLoader.Load(), _orchestrator, _selfUpdate, _state, _log, () => UninstallGuard.HardenPolicyKey(_log));
             _workerThread = new Thread(ServiceWorkerLoop)
             {
                 Name = "WinAutoRepair.Worker",
@@ -161,48 +163,12 @@ namespace WinAutoRepair.Agent
 
         private void ServiceWorkerLoop()
         {
-            using (var linkedRunAbort = CancellationTokenSource.CreateLinkedTokenSource(_stopCts.Token, _osShutdownCts.Token))
+            // A service stop or Windows shutdown during a cycle cancels this token: the checkpoint is kept and child
+            // processes are ended cleanly.
+            using (var stop = CancellationTokenSource.CreateLinkedTokenSource(_stopCts.Token, _osShutdownCts.Token))
             {
                 while (!_stopCts.IsCancellationRequested)
-                {
-                    try
-                    {
-                        EffectivePolicy policy = PolicyLoader.Load();
-                        _log.Configure(policy.Agent.VerboseLogging, readOnly: false);
-                        if (policy.UninstallProtection.Enabled)
-                            UninstallGuard.HardenPolicyKey(_log);
-
-                        // No new cycle starts while the self-update msiexec is running
-                        _selfUpdate.Poll();
-                        bool updating = _selfUpdate.IsInstallInProgress(out _);
-
-                        if (!updating)
-                        {
-                            PendingCyclePlan plan = _orchestrator.SyncPolicyAndEvaluate(policy);
-                            if (plan != null && !_stopCts.IsCancellationRequested)
-                            {
-                                // A service stop or OS shutdown during the cycle cancels this token: the checkpoint is
-                                // kept and child processes are ended cleanly.
-                                _orchestrator.ExecuteCycle(policy, plan, linkedRunAbort.Token);
-                                continue; // re-evaluate right after a cycle
-                            }
-
-                            bool maintenanceBusy = ExecutionLock.IsHeldByAnotherProcess();
-                            SelfUpdatePlan updatePlan = _selfUpdate.Evaluate(policy, maintenanceBusy);
-                            if (updatePlan != null && !_stopCts.IsCancellationRequested)
-                            {
-                                _selfUpdate.Run(policy, updatePlan, checkOnly: false, linkedRunAbort.Token);
-                            }
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        _log?.Write("Service", $"Unhandled error in the service loop: {ex.Message}", WarLogSeverity.Error);
-                    }
-
-                    // 30-second heartbeat, or an immediate wake-up on a policy change, power event or control code
-                    _wakeSignal.WaitOne(TimeSpan.FromSeconds(30));
-                }
+                    _wakeSignal.WaitOne(_loop.RunPass(stop.Token)); // a policy change, power event or control code ends the wait
             }
 
             _log?.Write("Service", "WinAutoRepair service stopped.");
