@@ -1,4 +1,4 @@
-#pragma warning disable CA1416 // EventLogEntryType só é usado como valor nos fakes
+#pragma warning disable CA1416 // EventLogEntryType is only a value in the fakes
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -33,7 +33,7 @@ namespace WinAutoRepair.Core.Tests
         public string GetText(string url, CancellationToken ct)
         {
             if (Texts.TryGetValue(url, out string t)) return t;
-            throw new InvalidOperationException("HTTP 404 Not Found em " + url);
+            throw new InvalidOperationException("HTTP 404 Not Found for " + url);
         }
 
         public void DownloadFile(string location, string destinationPath, long maxBytes, CancellationToken ct)
@@ -70,7 +70,7 @@ namespace WinAutoRepair.Core.Tests
         public void PrepareSecureDirectory(string directory) => Directory.CreateDirectory(directory);
         public IInstallHandle LaunchInstall(string msiPath, string msiLogPath)
         {
-            Assert.True(File.Exists(msiPath), "o MSI validado deve existir no momento da instalação");
+            Assert.True(File.Exists(msiPath), "the validated MSI must exist when the installation starts");
             Launched.Add(msiPath);
             return Handle;
         }
@@ -191,7 +191,7 @@ namespace WinAutoRepair.Core.Tests
 
             store.Set("SelfUpdate", "Enabled", 1);
             store.Set("SelfUpdate", "Source", " https://contoso.example/war/manifest.json ");
-            store.Set("SelfUpdate", "SignerThumbprint", "ab cd\u200e 12");
+            store.Set("SelfUpdate", "SignerThumbprint", "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567");
             store.Set("SelfUpdate", "TargetVersion", "v1.1.1");
             store.Set("SelfUpdate", "Frequency", 6);
             store.Set("SelfUpdate", "IntervalHours", 500);
@@ -199,7 +199,7 @@ namespace WinAutoRepair.Core.Tests
             Assert.True(on.SelfUpdate.Enabled);
             Assert.Equal(SelfUpdateSourceType.HttpsUrl, on.SelfUpdate.SourceType);
             Assert.Equal("https://contoso.example/war/manifest.json", on.SelfUpdate.Source);
-            Assert.Equal("ABCD12", on.SelfUpdate.SignerThumbprint);
+            Assert.Equal("0A1B2C3D4E5F60718293A4B5C6D7E8F901234567", on.SelfUpdate.SignerThumbprint);
             Assert.True(on.SelfUpdate.RequireSignature);
             Assert.Equal("1.1.1", on.SelfUpdate.TargetVersion);
             Assert.Equal(SelfUpdateSourceType.GitHubReleases, SelfUpdateDefaults.DetectSourceType(""));
@@ -214,7 +214,7 @@ namespace WinAutoRepair.Core.Tests
             Assert.Equal(ScheduleFrequency.Weekly, on.Schedule.Frequency);
         }
 
-        // ------------------------------------------------------------------ Utilitários
+        // ------------------------------------------------------------------ Parsers
 
         [Fact]
         public void Versions_Checksums_And_Json_Are_Parsed_Strictly()
@@ -259,69 +259,12 @@ namespace WinAutoRepair.Core.Tests
             Assert.Equal(WarConstants.DefaultGitHubRepository, UpdateFeedResolver.GetGitHubRepository(new SelfUpdatePolicy { Source = "not a repo" }));
         }
 
-        // ------------------------------------------------------------------ Autoatualização ponta a ponta
-
-        private sealed class Rig
-        {
-            public InMemoryStateStore State = new InMemoryStateStore();
-            public FakeSystemInspector Inspector = new FakeSystemInspector();
-            public FakeLogger Log = new FakeLogger();
-            public FakeTransport Transport = new FakeTransport();
-            public FakeVerifier Verifier = new FakeVerifier();
-            public FakeInstaller Installer = new FakeInstaller();
-            public EffectivePolicy Policy = new EffectivePolicy();
-            public string Work;
-
-            public Rig(string work, string releaseTag = "v1.2.0", bool publishSums = true, string sumsHash = null)
-            {
-                Work = work;
-                Log.LogDirectory = work;
-                Directory.CreateDirectory(work);
-                Policy.SelfUpdate.Enabled = true;
-                Policy.SelfUpdate.Schedule = new SchedulePolicy { Frequency = ScheduleFrequency.Daily, Hour = 12, Minute = 0, RandomJitterMinutes = 0 };
-
-                // A release as Build-Release.ps1 publishes it: WinAutoRepair-update.json (with or without the hash)
-                string repo = WarConstants.DefaultGitHubRepository;
-                string releaseDir = $"https://github.com/{repo}/releases/download/{releaseTag}/";
-                string hash = sumsHash ?? Sha(Transport.Package);
-                string manifest = "{\"version\":\"" + UpdateVersion.Normalize(releaseTag) + "\",\"url\":\"" + releaseDir + "WinAutoRepair.msi\"" +
-                                  (publishSums ? ",\"sha256\":\"" + hash.ToLowerInvariant() + "\"" : "") + "}";
-                Transport.Texts[$"https://github.com/{repo}/releases/latest/download/WinAutoRepair-update.json"] = manifest;
-                Transport.Texts[releaseDir + "WinAutoRepair-update.json"] = manifest;
-
-                Verifier.Info = new MsiPackageInfo
-                {
-                    ProductName = "WinAutoRepair",
-                    ProductVersion = UpdateVersion.Normalize(releaseTag) + ".0",
-                    UpgradeCode = "{" + WarConstants.MsiUpgradeCode + "}"
-                };
-            }
-
-            public SelfUpdateManager Manager(string currentVersion = "1.1.0") =>
-                new SelfUpdateManager(State, Inspector, Log, Transport, Verifier, Installer, Work, currentVersion);
-
-            public static string Sha(byte[] data)
-            {
-                using (var sha = System.Security.Cryptography.SHA256.Create())
-                    return string.Concat(sha.ComputeHash(data).Select(b => b.ToString("X2")));
-            }
-
-            /// <summary>The first evaluation sets the baseline; then the clock moves one day forward, into the 12:00 local window.</summary>
-            public SelfUpdatePlan ReachScheduledWindow(SelfUpdateManager m)
-            {
-                DateTime local = new DateTime(2026, 12, 8, 12, 15, 0, DateTimeKind.Local);
-                Inspector.UtcNow = local.ToUniversalTime();
-                Inspector.BootTimeUtc = Inspector.UtcNow.AddHours(-3);
-                Assert.Null(m.Evaluate(Policy, maintenanceBusy: false));
-                Inspector.UtcNow = Inspector.UtcNow.AddDays(1);
-                return m.Evaluate(Policy, maintenanceBusy: false);
-            }
-        }
+        // ------------------------------------------------------------------ Self-update from end to end
 
         [Fact]
         public void SelfUpdate_Installs_Newer_Verified_Release_On_Schedule_And_Confirms_After_Restart()
         {
-            var rig = new Rig(_work);
+            var rig = new UpdateRig(_work);
             SelfUpdateManager m = rig.Manager();
 
             SelfUpdatePlan plan = rig.ReachScheduledWindow(m);
@@ -355,7 +298,7 @@ namespace WinAutoRepair.Core.Tests
         [Fact]
         public void SelfUpdate_Rejects_Tampered_Or_Foreign_Packages()
         {
-            var tampered = new Rig(Path.Combine(_work, "a"), sumsHash: new string('0', 64));
+            var tampered = new UpdateRig(Path.Combine(_work, "a"), sumsHash: new string('0', 64));
             SelfUpdateManager m1 = tampered.Manager();
             SelfUpdateResult r1 = m1.Run(tampered.Policy, new SelfUpdatePlan { Reason = "Manual", Manual = true }, false, CancellationToken.None);
             Assert.Equal("Failed", r1.Outcome);
@@ -364,34 +307,34 @@ namespace WinAutoRepair.Core.Tests
             Assert.Contains(1034, tampered.Log.Events);
             Assert.Empty(Directory.GetFiles(Path.Combine(tampered.Work, "Updates")));
 
-            var foreign = new Rig(Path.Combine(_work, "b"));
+            var foreign = new UpdateRig(Path.Combine(_work, "b"));
             foreign.Verifier.Info.UpgradeCode = "{00000000-0000-0000-0000-000000000000}";
             SelfUpdateResult r2 = foreign.Manager().Run(foreign.Policy, new SelfUpdatePlan { Manual = true }, false, CancellationToken.None);
             Assert.Equal("Failed", r2.Outcome);
             Assert.Contains("UpgradeCode", r2.Detail);
             Assert.Empty(foreign.Installer.Launched);
 
-            var renamed = new Rig(Path.Combine(_work, "b2"));
+            var renamed = new UpdateRig(Path.Combine(_work, "b2"));
             renamed.Verifier.Info.ProductName = "Other Product";
             SelfUpdateResult r2b = renamed.Manager().Run(renamed.Policy, new SelfUpdatePlan { Manual = true }, false, CancellationToken.None);
             Assert.Equal("Failed", r2b.Outcome);
             Assert.Contains("ProductName", r2b.Detail);
             Assert.Empty(renamed.Installer.Launched);
 
-            var noEvidence = new Rig(Path.Combine(_work, "c"), publishSums: false);
+            var noEvidence = new UpdateRig(Path.Combine(_work, "c"), publishSums: false);
             SelfUpdateResult r3 = noEvidence.Manager().Run(noEvidence.Policy, new SelfUpdatePlan { Manual = true }, false, CancellationToken.None);
             Assert.Equal("Failed", r3.Outcome);
             Assert.Empty(noEvidence.Installer.Launched);
 
             // A valid signature from an unknown publisher is not enough without a published hash
-            var anySigner = new Rig(Path.Combine(_work, "c2"), publishSums: false);
+            var anySigner = new UpdateRig(Path.Combine(_work, "c2"), publishSums: false);
             anySigner.Verifier.Signature = new SignatureInfo { IsValid = true, Thumbprint = "AB12" };
             SelfUpdateResult r3b = anySigner.Manager().Run(anySigner.Policy, new SelfUpdatePlan { Manual = true }, false, CancellationToken.None);
             Assert.Equal("Failed", r3b.Outcome);
             Assert.Contains("no integrity evidence", r3b.Detail);
             Assert.Empty(anySigner.Installer.Launched);
 
-            var signedOnly = new Rig(Path.Combine(_work, "d"), publishSums: false);
+            var signedOnly = new UpdateRig(Path.Combine(_work, "d"), publishSums: false);
             signedOnly.Verifier.Signature = new SignatureInfo { IsValid = true, Thumbprint = "AB12" };
             signedOnly.Policy.SelfUpdate.SignerThumbprint = "FFFF";
             Assert.Equal("Failed", signedOnly.Manager().Run(signedOnly.Policy, new SelfUpdatePlan { Manual = true }, false, CancellationToken.None).Outcome);
@@ -399,7 +342,7 @@ namespace WinAutoRepair.Core.Tests
             Assert.Equal("InstallStarted", signedOnly.Manager().Run(signedOnly.Policy, new SelfUpdatePlan { Manual = true }, false, CancellationToken.None).Outcome);
 
             // A pinned thumbprint is checked even when the hash matches
-            var pinnedSigner = new Rig(Path.Combine(_work, "f"));
+            var pinnedSigner = new UpdateRig(Path.Combine(_work, "f"));
             pinnedSigner.Policy.SelfUpdate.SignerThumbprint = "FFFF";
             pinnedSigner.Verifier.Signature = new SignatureInfo { IsValid = true, Thumbprint = "AB12" };
             SelfUpdateResult r4 = pinnedSigner.Manager().Run(pinnedSigner.Policy, new SelfUpdatePlan { Manual = true }, false, CancellationToken.None);
@@ -410,7 +353,7 @@ namespace WinAutoRepair.Core.Tests
             Assert.Equal("Failed", pinnedSigner.Manager().Run(pinnedSigner.Policy, new SelfUpdatePlan { Manual = true }, false, CancellationToken.None).Outcome);
             Assert.Empty(pinnedSigner.Installer.Launched);
 
-            var mismatchVersion = new Rig(Path.Combine(_work, "e"));
+            var mismatchVersion = new UpdateRig(Path.Combine(_work, "e"));
             mismatchVersion.Verifier.Info.ProductVersion = "9.9.9.0";
             Assert.Equal("Failed", mismatchVersion.Manager().Run(mismatchVersion.Policy, new SelfUpdatePlan { Manual = true }, false, CancellationToken.None).Outcome);
         }
@@ -419,12 +362,12 @@ namespace WinAutoRepair.Core.Tests
         public void SelfUpdate_Notify_UpToDate_Pinning_Power_And_Failure_Handling()
         {
             // Same version -> UpToDate, nothing downloaded
-            var same = new Rig(Path.Combine(_work, "same"), releaseTag: "v1.1.0");
+            var same = new UpdateRig(Path.Combine(_work, "same"), releaseTag: "v1.1.0");
             Assert.Equal("UpToDate", same.Manager().Run(same.Policy, new SelfUpdatePlan { Manual = true }, false, CancellationToken.None).Outcome);
             Assert.Empty(same.Transport.Downloads);
 
             // 'update --check' only reports
-            var notify = new Rig(Path.Combine(_work, "notify"));
+            var notify = new UpdateRig(Path.Combine(_work, "notify"));
             SelfUpdateResult rn = notify.Manager().Run(notify.Policy, new SelfUpdatePlan { Manual = true }, checkOnly: true, CancellationToken.None);
             Assert.Equal("UpdateAvailable", rn.Outcome);
             Assert.Equal("1.2.0", rn.AvailableVersion);
@@ -432,13 +375,13 @@ namespace WinAutoRepair.Core.Tests
             Assert.Contains(1030, notify.Log.Events);
 
             // A pinned version reads the manifest of that exact release
-            var pinned = new Rig(Path.Combine(_work, "pin"), releaseTag: "v1.1.5");
+            var pinned = new UpdateRig(Path.Combine(_work, "pin"), releaseTag: "v1.1.5");
             pinned.Transport.Texts.Remove($"https://github.com/{WarConstants.DefaultGitHubRepository}/releases/latest/download/WinAutoRepair-update.json");
             pinned.Policy.SelfUpdate.TargetVersion = "1.1.5";
             Assert.Equal("InstallStarted", pinned.Manager().Run(pinned.Policy, new SelfUpdatePlan { Manual = true }, false, CancellationToken.None).Outcome);
 
             // Low battery defers the update
-            var power = new Rig(Path.Combine(_work, "power"));
+            var power = new UpdateRig(Path.Combine(_work, "power"));
             power.Inspector.Power = new PowerSnapshot { HasBattery = true, OnAcPower = false, BatteryPercent = 5 };
             SelfUpdateManager pm = power.Manager();
             Assert.Null(power.ReachScheduledWindow(pm));
@@ -447,7 +390,7 @@ namespace WinAutoRepair.Core.Tests
             Assert.NotNull(pm.Evaluate(power.Policy, maintenanceBusy: false));
 
             // Self-update turned off and on again later waits for the next window instead of catching up
-            var late = new Rig(Path.Combine(_work, "late"));
+            var late = new UpdateRig(Path.Combine(_work, "late"));
             SelfUpdateManager lm = late.Manager();
             late.Inspector.UtcNow = new DateTime(2026, 12, 8, 12, 15, 0, DateTimeKind.Local).ToUniversalTime();
             late.Inspector.BootTimeUtc = late.Inspector.UtcNow.AddHours(-3);
@@ -459,7 +402,7 @@ namespace WinAutoRepair.Core.Tests
             Assert.Null(lm.Evaluate(late.Policy, maintenanceBusy: false));
 
             // msiexec failed (1603): the version is marked as failed and a retry is scheduled
-            var failing = new Rig(Path.Combine(_work, "fail"));
+            var failing = new UpdateRig(Path.Combine(_work, "fail"));
             SelfUpdateManager fm = failing.Manager();
             Assert.Equal("InstallStarted", fm.Run(failing.Policy, new SelfUpdatePlan { Manual = true }, false, CancellationToken.None).Outcome);
             failing.Installer.Handle.HasExited = true;
@@ -471,7 +414,7 @@ namespace WinAutoRepair.Core.Tests
             Assert.NotNull(failing.State.GetUtcDate("SelfUpdateRetryAfterUtc"));
 
             // 1618 (another installation in progress) does not count against the version
-            var busy = new Rig(Path.Combine(_work, "busy"));
+            var busy = new UpdateRig(Path.Combine(_work, "busy"));
             SelfUpdateManager bm = busy.Manager();
             bm.Run(busy.Policy, new SelfUpdatePlan { Manual = true }, false, CancellationToken.None);
             busy.Installer.Handle.HasExited = true;
@@ -481,7 +424,7 @@ namespace WinAutoRepair.Core.Tests
             Assert.Equal(0, busy.State.GetInt("SelfUpdateFailedCount"));
 
             // Network failure: retry in 60 minutes without covering the window
-            var offline = new Rig(Path.Combine(_work, "offline"));
+            var offline = new UpdateRig(Path.Combine(_work, "offline"));
             offline.Transport.Texts.Clear();
             SelfUpdateManager om = offline.Manager();
             SelfUpdatePlan op = offline.ReachScheduledWindow(om);
@@ -492,7 +435,7 @@ namespace WinAutoRepair.Core.Tests
             Assert.NotNull(om.Evaluate(offline.Policy, maintenanceBusy: false));
 
             // A console 'update --check' that fails must not clear an installation the service started
-            var running = new Rig(Path.Combine(_work, "running"));
+            var running = new UpdateRig(Path.Combine(_work, "running"));
             Assert.Equal("InstallStarted", running.Manager().Run(running.Policy, new SelfUpdatePlan { Manual = true }, false, CancellationToken.None).Outcome);
             running.Transport.Texts.Clear();
             SelfUpdateManager console = running.Manager();
@@ -504,27 +447,27 @@ namespace WinAutoRepair.Core.Tests
         [Fact]
         public void SelfUpdate_Reads_The_Release_Manifest_For_Latest_And_Pinned_Versions()
         {
-            var rig = new Rig(Path.Combine(_work, "manifest"));
+            var rig = new UpdateRig(Path.Combine(_work, "manifest"));
             string repo = WarConstants.DefaultGitHubRepository;
             rig.Transport.Texts[$"https://github.com/{repo}/releases/latest/download/WinAutoRepair-update.json"] =
                 "{\"version\":\"1.2.0\",\"url\":\"https://github.com/" + repo + "/releases/download/v1.2.0/WinAutoRepair.msi\",\"sha256\":\"" +
-                Rig.Sha(rig.Transport.Package).ToLowerInvariant() + "\"}";
+                UpdateRig.Sha(rig.Transport.Package).ToLowerInvariant() + "\"}";
 
             SelfUpdateResult r = rig.Manager().Run(rig.Policy, new SelfUpdatePlan { Manual = true }, false, CancellationToken.None);
             Assert.Equal("InstallStarted", r.Outcome);
             Assert.Contains("/releases/download/v1.2.0/WinAutoRepair.msi", rig.Transport.Downloads.Single());
 
             // A manifest with a relative URL, for a pinned version
-            var pinned = new Rig(Path.Combine(_work, "manifest-pin"), releaseTag: "v1.1.7");
+            var pinned = new UpdateRig(Path.Combine(_work, "manifest-pin"), releaseTag: "v1.1.7");
             pinned.Transport.Texts.Clear();
             pinned.Transport.Texts[$"https://github.com/{repo}/releases/download/v1.1.7/WinAutoRepair-update.json"] =
-                "{\"version\":\"1.1.7\",\"url\":\"WinAutoRepair.msi\",\"sha256\":\"" + Rig.Sha(pinned.Transport.Package) + "\"}";
+                "{\"version\":\"1.1.7\",\"url\":\"WinAutoRepair.msi\",\"sha256\":\"" + UpdateRig.Sha(pinned.Transport.Package) + "\"}";
             pinned.Policy.SelfUpdate.TargetVersion = "v1.1.7";
             Assert.Equal("InstallStarted", pinned.Manager().Run(pinned.Policy, new SelfUpdatePlan { Manual = true }, false, CancellationToken.None).Outcome);
             Assert.Equal($"https://github.com/{repo}/releases/download/v1.1.7/WinAutoRepair.msi", pinned.Transport.Downloads.Single());
         }
 
-        // ------------------------------------------------------------------ Versão única e MSI
+        // ------------------------------------------------------------------ Proxy, version and MSI
 
         [Fact]
         public void WinHttp_Proxy_Strings_Become_A_WebProxy_With_Bypass_Rules()

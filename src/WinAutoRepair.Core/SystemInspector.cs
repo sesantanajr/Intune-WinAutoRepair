@@ -25,6 +25,10 @@ namespace WinAutoRepair.Core
         string OsVersion { get; }
         DateTime UtcNow { get; }
         DateTime LocalNow { get; }
+        /// <summary>The time zone of the device right now: it can change while the service runs.</summary>
+        TimeZoneInfo TimeZone { get; }
+        /// <summary>Time since the last restart, sleep included. It does not depend on the clock being right.</summary>
+        TimeSpan Uptime { get; }
         DateTime BootTimeUtc { get; }
         string CurrentBootId { get; }
         PowerSnapshot GetPowerStatus();
@@ -114,18 +118,23 @@ namespace WinAutoRepair.Core
                 return Environment.OSVersion.Version.ToString();
             }
         }
-        public DateTime UtcNow => DateTime.UtcNow;
-        public DateTime LocalNow => DateTime.Now;
 
-        public DateTime BootTimeUtc
+        public DateTime UtcNow => DateTime.UtcNow;
+        public DateTime LocalNow => TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, TimeZone);
+
+        public TimeZoneInfo TimeZone
         {
             get
             {
-                if (IsWindows)
-                    return DateTime.UtcNow.AddMilliseconds(-(double)GetTickCount64());
-                return DateTime.UtcNow.AddHours(-1);
+                // .NET keeps the zone it saw first, and this service runs for weeks on laptops that travel
+                TimeZoneInfo.ClearCachedData();
+                return TimeZoneInfo.Local;
             }
         }
+
+        public TimeSpan Uptime => IsWindows ? TimeSpan.FromMilliseconds(GetTickCount64()) : TimeSpan.FromHours(1);
+
+        public DateTime BootTimeUtc => DateTime.UtcNow - Uptime;
 
         /// <summary>
         /// Boot session identifier. Uses the kernel boot counter (PrefetchParameters\BootId, incremented on every

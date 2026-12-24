@@ -19,8 +19,13 @@ namespace WinAutoRepair.Core.Tests
         public string MachineName { get; set; } = "WIN11-ENT-01";
         public string OsVersion { get; set; } = "10.0.26100.2894";
         public DateTime UtcNow { get; set; } = new DateTime(2026, 12, 7, 12, 0, 0, DateTimeKind.Utc);
-        public DateTime LocalNow => UtcNow.ToLocalTime();
-        public DateTime BootTimeUtc { get; set; } = new DateTime(2026, 12, 7, 10, 0, 0, DateTimeKind.Utc);
+        public TimeZoneInfo TimeZone { get; set; } = TimeZoneInfo.Local;
+        public DateTime LocalNow => TimeZoneInfo.ConvertTimeFromUtc(UtcNow, TimeZone);
+        /// <summary>Set it to move the uptime apart from the clock; otherwise it follows <see cref="BootTimeUtc"/>.</summary>
+        public TimeSpan Uptime { get => _uptime ?? UtcNow - _bootTimeUtc; set => _uptime = value; }
+        public DateTime BootTimeUtc { get => _uptime.HasValue ? UtcNow - _uptime.Value : _bootTimeUtc; set => _bootTimeUtc = value; }
+        private TimeSpan? _uptime;
+        private DateTime _bootTimeUtc = new DateTime(2026, 12, 7, 10, 0, 0, DateTimeKind.Utc);
         public string CurrentBootId { get; set; } = "BOOT-1";
         public PowerSnapshot Power { get; set; } = new PowerSnapshot { HasBattery = false, OnAcPower = true, BatteryPercent = 100 };
         public bool Metered { get; set; }

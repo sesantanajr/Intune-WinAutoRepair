@@ -317,6 +317,7 @@ namespace WinAutoRepair.Core
     {
         private const string K_Fingerprint = "SelfUpdateScheduleFingerprint";
         private const string K_Covered = "SelfUpdateLastCoveredUtc";
+        private const string K_CoveredOffset = "SelfUpdateLastCoveredOffsetMinutes";
         private const string K_LastCheck = "SelfUpdateLastCheckUtc";
         private const string K_LastResult = "SelfUpdateLastResult";
         private const string K_LastDetail = "SelfUpdateLastDetail";
@@ -333,6 +334,7 @@ namespace WinAutoRepair.Core
 
         private static readonly TimeSpan InstallWatchdog = TimeSpan.FromMinutes(45);
         private static readonly TimeSpan RetryBackoff = TimeSpan.FromMinutes(60);
+        private const int OnTimeToleranceMinutes = 60;
         private const int MaxTransientRetries = 3;
         private const int MaxFailuresPerVersion = 2;
 
@@ -343,7 +345,10 @@ namespace WinAutoRepair.Core
         private readonly IUpdatePackageVerifier _verifier;
         private readonly IUpdateInstaller _installer;
         private readonly string _workRoot;
+        private readonly Func<TimeSpan> _clock;
+        private readonly OccurrenceCoverage _coverage;
         private IInstallHandle _activeInstall;
+        private TimeSpan? _installSeenAt;
 
         public string CurrentVersion { get; }
 
@@ -355,7 +360,8 @@ namespace WinAutoRepair.Core
             IUpdatePackageVerifier verifier,
             IUpdateInstaller installer,
             string workRoot = null,
-            string currentVersion = null)
+            string currentVersion = null,
+            Func<TimeSpan> clock = null)
         {
             _state = state;
             _inspector = inspector;
@@ -365,6 +371,8 @@ namespace WinAutoRepair.Core
             _installer = installer;
             _workRoot = workRoot ?? AppDomain.CurrentDomain.BaseDirectory;
             CurrentVersion = currentVersion ?? WarConstants.Version;
+            _clock = clock ?? (() => AwakeClock.Now);
+            _coverage = new OccurrenceCoverage(state, inspector, K_Covered, K_CoveredOffset);
         }
 
         public static void RequestManualRun(IStateStore state)
@@ -400,7 +408,12 @@ namespace WinAutoRepair.Core
         public void Poll()
         {
             string target = _state.GetString(K_InProgress, "");
-            if (string.IsNullOrEmpty(target)) { _activeInstall = null; return; }
+            if (string.IsNullOrEmpty(target))
+            {
+                _activeInstall = null;
+                _installSeenAt = null;
+                return;
+            }
 
             if (_activeInstall != null && _activeInstall.HasExited)
             {
@@ -422,8 +435,9 @@ namespace WinAutoRepair.Core
                 }
             }
 
-            DateTime? since = _state.GetUtcDate(K_InProgressSince);
-            if (since.HasValue && _inspector.UtcNow - since.Value > InstallWatchdog)
+            // Measured while the device is awake: neither a clock change nor a closed lid decides that it failed
+            if (!_installSeenAt.HasValue) _installSeenAt = _clock();
+            if (_clock() - _installSeenAt.Value > InstallWatchdog)
                 FailInstall(target, "45-minute timeout without confirmation of the new version");
         }
 
@@ -438,7 +452,6 @@ namespace WinAutoRepair.Core
             if (IsInstallInProgress(out _)) return null;
 
             DateTime utcNow = _inspector.UtcNow;
-            DateTime localNow = _inspector.LocalNow;
 
             if (_state.GetInt(K_ManualRequest, 0) == 1)
                 return maintenanceBusy ? null : new SelfUpdatePlan { Reason = "Manual", Manual = true };
@@ -456,39 +469,33 @@ namespace WinAutoRepair.Core
             if (!string.Equals(fp, prev, StringComparison.Ordinal))
             {
                 // Same behavior as maintenance: changing the schedule does not trigger an immediate retroactive run
-                DateTime? baseline = ScheduleCalculator.GetLastOccurrence(su.Schedule, localNow);
-                if (baseline.HasValue) AdvanceCovered(baseline.Value.ToUniversalTime());
+                _coverage.StartFromNow(su.Schedule);
                 _state.SetString(K_Fingerprint, fp);
                 _log.Write("SelfUpdate", $"Self-update schedule: {ScheduleCalculator.DescribeSchedule(su.Schedule)} (source {DescribeSource(su)}).");
             }
 
-            DateTime? lastOccLocal = ScheduleCalculator.GetLastOccurrence(su.Schedule, localNow);
-            if (!lastOccLocal.HasValue) return null;
-            DateTime lastOccUtc = lastOccLocal.Value.ToUniversalTime();
+            DateTime? wrongDate = _coverage.RecoverFromWrongClock(su.Schedule);
+            if (wrongDate.HasValue)
+                _log.Write("SelfUpdate", $"The device clock was ahead when the last check was recorded ({_inspector.ToLocal(wrongDate.Value):yyyy-MM-dd}). The schedule goes on from the current clock.", WarLogSeverity.Warning);
 
-            DateTime? covered = _state.GetUtcDate(K_Covered);
-            if (covered.HasValue && covered.Value >= lastOccUtc) return null;
+            PendingOccurrence occurrence = _coverage.GetPending(su.Schedule);
+            if (occurrence == null) return null;
 
+            // A date further away than the wait itself was written by a wrong clock
             DateTime? retryAfter = _state.GetUtcDate(K_RetryAfter);
-            if (retryAfter.HasValue && retryAfter.Value > utcNow) return null;
+            if (retryAfter.HasValue && retryAfter.Value > utcNow && retryAfter.Value - utcNow <= RetryBackoff) return null;
 
-            int jitter = ScheduleCalculator.GetDeterministicJitterMinutes(_inspector.MachineName, lastOccLocal.Value, su.Schedule.EffectiveJitterMinutes);
-            DateTime dueLocal = lastOccLocal.Value.AddMinutes(jitter);
-            if (localNow < dueLocal) return null;
+            if (utcNow < occurrence.DueUtc) return null;
 
-            bool onTime = (localNow - dueLocal).TotalMinutes <= 60.0;
+            bool onTime = (utcNow - occurrence.DueUtc).TotalMinutes <= OnTimeToleranceMinutes;
             if (!onTime && !su.CatchUpIfMissed)
             {
-                _log.Write("SelfUpdate", $"Self-update window of {lastOccLocal.Value:yyyy-MM-dd HH:mm} missed and catch-up disabled. Waiting for the next one.", WarLogSeverity.Warning);
-                AdvanceCovered(lastOccUtc);
+                _log.Write("SelfUpdate", $"Self-update window of {occurrence.Local:yyyy-MM-dd HH:mm} missed and catch-up disabled. Waiting for the next one.", WarLogSeverity.Warning);
+                _coverage.Advance(occurrence.Utc);
                 return null;
             }
 
-            if (!onTime)
-            {
-                DateTime readyAt = _inspector.BootTimeUtc.AddMinutes(EngineDefaults.BootDelayMinutes);
-                if (utcNow < readyAt) return null;
-            }
+            if (!onTime && _inspector.Uptime < TimeSpan.FromMinutes(EngineDefaults.BootDelayMinutes)) return null;
 
             if (maintenanceBusy) return null;
 
@@ -501,7 +508,7 @@ namespace WinAutoRepair.Core
                 return null;
             }
 
-            return new SelfUpdatePlan { Reason = onTime ? "Scheduled" : "CatchUp", OccurrenceUtc = lastOccUtc };
+            return new SelfUpdatePlan { Reason = onTime ? "Scheduled" : "CatchUp", OccurrenceUtc = occurrence.Utc };
         }
 
         public SelfUpdateResult Run(EffectivePolicy policy, SelfUpdatePlan plan, bool checkOnly, CancellationToken ct)
@@ -510,8 +517,13 @@ namespace WinAutoRepair.Core
             var result = new SelfUpdateResult { CurrentVersion = CurrentVersion, Source = DescribeSource(su) };
             bool manual = plan?.Manual == true;
 
-            if (manual) _state.DeleteValue(K_ManualRequest);
-            _state.DeleteValue(K_Deferred);
+            // 'update --check' runs in a console next to the service: the requests, the retries and the package of the
+            // service are not its business.
+            if (!checkOnly)
+            {
+                if (manual) _state.DeleteValue(K_ManualRequest);
+                _state.DeleteValue(K_Deferred);
+            }
             _state.SetUtcDate(K_LastCheck, _inspector.UtcNow);
             _log.Write("SelfUpdate", $"Checking for agent update (reason: {plan?.Reason ?? "Manual"}, current version {CurrentVersion}, source {result.Source}).");
 
@@ -519,16 +531,19 @@ namespace WinAutoRepair.Core
             bool launching = false;
             try
             {
+                if (su.SignerThumbprintInvalid)
+                    throw new SecurityException("the signer thumbprint in the policy is not one (40 hexadecimal digits). No update is accepted until it is corrected or removed.");
+
                 UpdateCandidate candidate = UpdateFeedResolver.Resolve(su, _transport, ct);
                 result.Source = candidate.Origin;
 
                 if (candidate.Version != null && !IsAcceptable(candidate.Version, su, result))
-                    return Finish(result, plan, "UpToDate");
+                    return Finish(result, plan, "UpToDate", checkOnly);
 
                 string updatesDir = Path.Combine(_workRoot, "Updates");
                 _installer.PrepareSecureDirectory(updatesDir);
                 string stamp = candidate.Version ?? _inspector.UtcNow.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture);
-                pkgPath = Path.Combine(updatesDir, $"WinAutoRepair-{stamp}.msi");
+                pkgPath = Path.Combine(updatesDir, $"WinAutoRepair-{stamp}{(checkOnly ? "-check" : "")}.msi");
                 if (File.Exists(pkgPath)) File.Delete(pkgPath);
 
                 _transport.DownloadFile(candidate.PackageLocation, pkgPath, WarConstants.MaxUpdatePackageBytes, ct);
@@ -569,7 +584,7 @@ namespace WinAutoRepair.Core
                 if (!IsAcceptable(pkgVersion, su, result))
                 {
                     TryDelete(pkgPath);
-                    return Finish(result, plan, "UpToDate");
+                    return Finish(result, plan, "UpToDate", checkOnly);
                 }
 
                 if (!manual &&
@@ -580,7 +595,7 @@ namespace WinAutoRepair.Core
                     result.AvailableVersion = pkgVersion;
                     result.Detail = $"Version {pkgVersion} failed {MaxFailuresPerVersion} times on this device; skipped until a newer version is released (or run 'WinAutoRepair.exe update --now').";
                     _log.Write("SelfUpdate", result.Detail, WarLogSeverity.Warning);
-                    return Finish(result, plan, "Skipped");
+                    return Finish(result, plan, "Skipped", checkOnly);
                 }
 
                 result.AvailableVersion = pkgVersion;
@@ -594,7 +609,7 @@ namespace WinAutoRepair.Core
                     _log.Write("SelfUpdate", result.Detail, WarLogSeverity.Warning);
                     _log.WriteEvent(1030, "WinAutoRepair: " + result.Detail, EventLogEntryType.Information);
                     TryDelete(pkgPath);
-                    return Finish(result, plan, "UpdateAvailable", coverOccurrence: !checkOnly);
+                    return Finish(result, plan, "UpdateAvailable", checkOnly);
                 }
 
                 // ---- Installation ---------------------------------------------------------------
@@ -614,6 +629,7 @@ namespace WinAutoRepair.Core
                 SetResult("Installing", result.Detail);
 
                 _activeInstall = _installer.LaunchInstall(pkgPath, msiLog);
+                _installSeenAt = _clock();
                 result.Outcome = "InstallStarted";
                 return result;
             }
@@ -631,7 +647,7 @@ namespace WinAutoRepair.Core
                 result.Detail = "Update package REJECTED: " + sex.Message;
                 _log.Write("SelfUpdate", result.Detail, WarLogSeverity.Error);
                 _log.WriteEvent(1034, "WinAutoRepair: " + result.Detail, EventLogEntryType.Error);
-                return Finish(result, plan, "Failed");
+                return Finish(result, plan, "Failed", checkOnly);
             }
             catch (Exception ex)
             {
@@ -654,7 +670,7 @@ namespace WinAutoRepair.Core
                 }
                 _log.Write("SelfUpdate", result.Detail, WarLogSeverity.Error);
                 _log.WriteEvent(1033, "WinAutoRepair: " + result.Detail, EventLogEntryType.Warning);
-                return Finish(result, plan, "Failed");
+                return Finish(result, plan, "Failed", checkOnly);
             }
         }
 
@@ -672,14 +688,12 @@ namespace WinAutoRepair.Core
 
         public void FillStatus(AgentStatusReport report, EffectivePolicy policy)
         {
-            string fmt(DateTime? utc) => utc.HasValue ? utc.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) : "-";
+            string fmt(DateTime? utc) => utc.HasValue ? _inspector.ToLocal(utc.Value).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) : "-";
             SelfUpdatePolicy su = policy.SelfUpdate;
             report.SelfUpdateEnabled = su.Enabled;
             report.SelfUpdateSource = su.Enabled ? DescribeSource(su) : "-";
             report.SelfUpdateSchedule = su.Enabled ? ScheduleCalculator.DescribeSchedule(su.Schedule) : "-";
-            DateTime? next = su.Enabled ? ScheduleCalculator.GetNextOccurrence(su.Schedule, _inspector.LocalNow) : null;
-            if (next.HasValue)
-                next = next.Value.AddMinutes(ScheduleCalculator.GetDeterministicJitterMinutes(_inspector.MachineName, next.Value, su.Schedule.EffectiveJitterMinutes));
+            DateTime? next = su.Enabled ? _coverage.GetNextStartLocal(su.Schedule) : null;
             report.SelfUpdateNextCheck = next.HasValue ? next.Value.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) : "-";
             report.SelfUpdateLastCheck = fmt(_state.GetUtcDate(K_LastCheck));
             report.SelfUpdateLastResult = _state.GetString(K_LastResult, "-");
@@ -709,7 +723,7 @@ namespace WinAutoRepair.Core
             return true;
         }
 
-        private SelfUpdateResult Finish(SelfUpdateResult result, SelfUpdatePlan plan, string outcome, bool coverOccurrence = true)
+        private SelfUpdateResult Finish(SelfUpdateResult result, SelfUpdatePlan plan, string outcome, bool checkOnly)
         {
             result.Outcome = outcome;
             if (outcome == "UpToDate")
@@ -718,9 +732,11 @@ namespace WinAutoRepair.Core
                 _state.DeleteValue(K_Available);
             }
             SetResult(outcome, result.Detail);
+            if (checkOnly) return result;
+
             _state.DeleteValue(K_RetryAfter);
             _state.DeleteValue(K_RetryCount);
-            if (coverOccurrence && plan?.OccurrenceUtc != null) AdvanceCovered(plan.OccurrenceUtc.Value);
+            _coverage.Advance(plan?.OccurrenceUtc);
             return result;
         }
 
@@ -737,6 +753,7 @@ namespace WinAutoRepair.Core
             SetResult("Failed", msg);
             _state.SetUtcDate(K_RetryAfter, _inspector.UtcNow.Add(RetryBackoff));
             ClearInProgress();
+            CleanupDownloads();
         }
 
         private void ClearInProgress()
@@ -745,6 +762,7 @@ namespace WinAutoRepair.Core
             _state.DeleteValue(K_InProgressSince);
             _state.DeleteValue(K_FromVersion);
             _activeInstall = null;
+            _installSeenAt = null;
         }
 
         private void SetResult(string result, string detail)
@@ -759,14 +777,6 @@ namespace WinAutoRepair.Core
             _state.SetString(K_Deferred, $"{_inspector.LocalNow:yyyy-MM-dd HH:mm} - {reason}");
             if (!prev.EndsWith(reason, StringComparison.Ordinal))
                 _log.Write("SelfUpdate", $"Self-update deferred: {reason}.");
-        }
-
-        private void AdvanceCovered(DateTime occurrenceUtc)
-        {
-            DateTime target = occurrenceUtc.ToUniversalTime();
-            DateTime? prev = _state.GetUtcDate(K_Covered);
-            if (!prev.HasValue || target > prev.Value)
-                _state.SetUtcDate(K_Covered, target);
         }
 
         private string ReadMsiexecStatus()

@@ -22,20 +22,6 @@ namespace WinAutoRepair.Core
 
     public static class StateStoreExtensions
     {
-        /// <summary>
-        /// Advances LastCoveredOccurrenceUtc monotonically (never moves backward in time).
-        /// </summary>
-        public static void AdvanceCoveredOccurrence(this IStateStore store, DateTime? occurrenceUtc)
-        {
-            if (!occurrenceUtc.HasValue) return;
-            DateTime target = occurrenceUtc.Value.ToUniversalTime();
-            DateTime? prev = store.GetUtcDate("LastCoveredOccurrenceUtc");
-            if (!prev.HasValue || target > prev.Value)
-            {
-                store.SetUtcDate("LastCoveredOccurrenceUtc", target);
-            }
-        }
-
         public static HashSet<string> GetCompletedSteps(this IStateStore store)
         {
             string raw = store.GetString("CompletedSteps", "");

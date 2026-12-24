@@ -187,11 +187,25 @@ namespace WinAutoRepair.Core
         public string Source { get; set; } = string.Empty;
         public string TargetVersion { get; set; } = string.Empty;
         public string SignerThumbprint { get; set; } = string.Empty;
+        /// <summary>The policy sets a thumbprint that cannot be one: no update is accepted until it is corrected.</summary>
+        public bool SignerThumbprintInvalid { get; set; }
         public SchedulePolicy Schedule { get; set; } = SelfUpdateDefaults.CreateSchedule();
+
+        /// <summary>
+        /// Reads the thumbprint as Windows shows it: 40 hexadecimal digits, with or without spaces, colons and the invisible
+        /// mark that the certificate dialog puts in front. Any other text blocks the updates: whoever sets this value wants
+        /// the signer checked.
+        /// </summary>
+        public void SetSignerThumbprint(string text)
+        {
+            string value = new string((text ?? string.Empty).Where(c => !char.IsWhiteSpace(c) && c != ':' && c != '\u200e' && c != '\u200f' && c != '\ufeff').ToArray());
+            SignerThumbprintInvalid = value.Length > 0 && !(value.Length == 40 && value.All(Uri.IsHexDigit));
+            SignerThumbprint = SignerThumbprintInvalid ? string.Empty : value.ToUpperInvariant();
+        }
 
         // Derived / fixed behavior (not policy settings).
         public SelfUpdateSourceType SourceType => SelfUpdateDefaults.DetectSourceType(Source);
-        public bool RequireSignature => !string.IsNullOrEmpty(SignerThumbprint);
+        public bool RequireSignature => SignerThumbprintInvalid || !string.IsNullOrEmpty(SignerThumbprint);
         public bool CatchUpIfMissed => Schedule.CatchUpIfMissed;
     }
 
@@ -546,8 +560,7 @@ namespace WinAutoRepair.Core
             {
                 p.SelfUpdate.Source = ReadString(provider, "SelfUpdate", "Source", "");
                 p.SelfUpdate.TargetVersion = ReadString(provider, "SelfUpdate", "TargetVersion", "").TrimStart('v', 'V');
-                p.SelfUpdate.SignerThumbprint = new string(ReadString(provider, "SelfUpdate", "SignerThumbprint", "")
-                    .Where(Uri.IsHexDigit).ToArray()).ToUpperInvariant();
+                p.SelfUpdate.SetSignerThumbprint(ReadString(provider, "SelfUpdate", "SignerThumbprint", ""));
                 ReadScheduleInto(provider, "SelfUpdate", p.SelfUpdate.Schedule);
             }
 

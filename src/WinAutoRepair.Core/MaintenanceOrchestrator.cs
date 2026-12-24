@@ -72,6 +72,7 @@ namespace WinAutoRepair.Core
         private readonly IToolExecutor _tools;
         private readonly IWarLogger _log;
         private readonly bool _useGlobalMutex;
+        private readonly OccurrenceCoverage _coverage;
 
         private DateTime _lastWakeUtc;
 
@@ -87,6 +88,7 @@ namespace WinAutoRepair.Core
             _tools = tools;
             _log = log;
             _useGlobalMutex = useGlobalMutex;
+            _coverage = new OccurrenceCoverage(state, inspector, "LastCoveredOccurrenceUtc", "LastCoveredOccurrenceOffsetMinutes");
             _lastWakeUtc = inspector.BootTimeUtc;
         }
 
@@ -102,7 +104,6 @@ namespace WinAutoRepair.Core
         public PendingCyclePlan SyncPolicyAndEvaluate(EffectivePolicy policy)
         {
             DateTime utcNow = _inspector.UtcNow;
-            DateTime localNow = _inspector.LocalNow;
 
             string polFp = policy.GetPolicyFingerprint();
             string prevPolFp = _state.GetString("PolicyFingerprint", "");
@@ -123,16 +124,17 @@ namespace WinAutoRepair.Core
             {
                 // A new or changed schedule, or maintenance that was just turned on, takes the previous occurrence as its
                 // baseline: enabling the policy or changing the time never starts a surprise run on the whole fleet.
-                DateTime? currentLastOcc = ScheduleCalculator.GetLastOccurrence(policy.Schedule, localNow);
-                if (currentLastOcc.HasValue)
-                    _state.AdvanceCoveredOccurrence(currentLastOcc.Value.ToUniversalTime());
-
+                _coverage.StartFromNow(policy.Schedule);
                 _state.SetString("ScheduleFingerprint", schedFp);
                 if (justEnabled)
                     _log.Write("Policy", $"Maintenance enabled. The first run is the next occurrence: {ScheduleCalculator.DescribeSchedule(policy.Schedule)}.");
                 else if (!string.IsNullOrEmpty(prevSchedFp))
                     _log.Write("Policy", $"Schedule changed: {ScheduleCalculator.DescribeSchedule(policy.Schedule)}.");
             }
+
+            DateTime? wrongDate = _coverage.RecoverFromWrongClock(policy.Schedule);
+            if (wrongDate.HasValue)
+                _log.Write("Schedule", $"The device clock was ahead when the last run was recorded ({_inspector.ToLocal(wrongDate.Value):yyyy-MM-dd}). The schedule goes on from the current clock.", WarLogSeverity.Warning);
 
             if (policyChanged)
             {
@@ -193,7 +195,7 @@ namespace WinAutoRepair.Core
                 _state.SetString("LastRunResult", restarted ? "Interrupted" : "Failed");
                 _state.SetString("LastRunSummary", $"Maintenance {why}.");
                 _state.SetUtcDate("LastRunEndUtc", utcNow);
-                _state.AdvanceCoveredOccurrence(_state.GetUtcDate("ActiveOccurrenceUtc"));
+                _coverage.Advance(_state.GetUtcDate("ActiveOccurrenceUtc"));
                 _state.ClearActiveCheckpoint();
                 _state.SetInt("ResumeAttempts", 0);
                 _state.SetString("RunState", "Idle");
@@ -245,40 +247,30 @@ namespace WinAutoRepair.Core
             if (!policy.Agent.Enabled)
                 return null;
 
-            DateTime? lastOccLocal = ScheduleCalculator.GetLastOccurrence(policy.Schedule, localNow);
-            if (!lastOccLocal.HasValue)
+            PendingOccurrence occurrence = _coverage.GetPending(policy.Schedule);
+            if (occurrence == null || utcNow < occurrence.DueUtc)
                 return null;
 
-            DateTime lastOccUtc = lastOccLocal.Value.ToUniversalTime();
-            DateTime? coveredUtc = _state.GetUtcDate("LastCoveredOccurrenceUtc");
-            if (coveredUtc.HasValue && coveredUtc.Value >= lastOccUtc)
-                return null;
-
-            int jitterMin = ScheduleCalculator.GetDeterministicJitterMinutes(_inspector.MachineName, lastOccLocal.Value, policy.Schedule.EffectiveJitterMinutes);
-            DateTime dueLocal = lastOccLocal.Value.AddMinutes(jitterMin);
-            if (localNow < dueLocal)
-                return null;
-
-            bool isOnTime = (localNow - dueLocal).TotalMinutes <= EngineDefaults.OnTimeToleranceMinutes;
+            bool isOnTime = (utcNow - occurrence.DueUtc).TotalMinutes <= EngineDefaults.OnTimeToleranceMinutes;
             if (!isOnTime)
             {
                 if (!policy.Schedule.CatchUpIfMissed)
                 {
-                    _log.Write("Schedule", $"Occurrence {lastOccLocal.Value:yyyy-MM-dd HH:mm} was missed and catch-up is off. Waiting for the next one.", WarLogSeverity.Warning);
-                    _state.AdvanceCoveredOccurrence(lastOccUtc);
+                    _log.Write("Schedule", $"Occurrence {occurrence.Local:yyyy-MM-dd HH:mm} was missed and catch-up is off. Waiting for the next one.", WarLogSeverity.Warning);
+                    _coverage.Advance(occurrence.Utc);
                     return null;
                 }
 
-                if ((localNow - lastOccLocal.Value).TotalDays > EngineDefaults.CatchUpMaxAgeDays)
+                if ((utcNow - occurrence.Utc).TotalDays > EngineDefaults.CatchUpMaxAgeDays)
                 {
-                    _log.Write("Schedule", $"Occurrence {lastOccLocal.Value:yyyy-MM-dd HH:mm} is older than {EngineDefaults.CatchUpMaxAgeDays} days. Skipped.", WarLogSeverity.Warning);
-                    _state.AdvanceCoveredOccurrence(lastOccUtc);
+                    _log.Write("Schedule", $"Occurrence {occurrence.Local:yyyy-MM-dd HH:mm} is older than {EngineDefaults.CatchUpMaxAgeDays} days. Skipped.", WarLogSeverity.Warning);
+                    _coverage.Advance(occurrence.Utc);
                     return null;
                 }
 
                 if (!IsBootGraceElapsed(out TimeSpan waitLeft))
                 {
-                    _log.Write("Schedule", $"Catch-up of {lastOccLocal.Value:yyyy-MM-dd HH:mm} waits for the post-boot delay ({FormatUtils.FormatDuration(waitLeft)} left).", WarLogSeverity.Verbose);
+                    _log.Write("Schedule", $"Catch-up of {occurrence.Local:yyyy-MM-dd HH:mm} waits for the post-boot delay ({FormatUtils.FormatDuration(waitLeft)} left).", WarLogSeverity.Verbose);
                     return null;
                 }
             }
@@ -287,7 +279,7 @@ namespace WinAutoRepair.Core
             {
                 Reason = isOnTime ? "Scheduled" : "CatchUp",
                 EffectiveMode = policy.Agent.OperationMode,
-                ScheduledOccurrenceUtc = lastOccUtc
+                ScheduledOccurrenceUtc = occurrence.Utc
             };
         }
 
@@ -364,6 +356,7 @@ namespace WinAutoRepair.Core
             _state.SetInt("ActiveBypassSafeguards", plan.BypassSafeguards ? 1 : 0); // an interrupted forced run resumes forced
             if (plan.ScheduledOccurrenceUtc.HasValue)
                 _state.SetUtcDate("ActiveOccurrenceUtc", plan.ScheduledOccurrenceUtc.Value);
+            _coverage.Advance(plan.ScheduledOccurrenceUtc); // from here on the checkpoint keeps the cycle alive
 
             if (!string.IsNullOrEmpty(plan.OnDemandToken))
                 _state.SetString("LastProcessedToken", plan.OnDemandToken);
@@ -383,7 +376,7 @@ namespace WinAutoRepair.Core
             string resumeTag = plan.IsResume ? $" | resume attempt {plan.ResumeAttemptNumber}/{EngineDefaults.MaxResumeAttempts}" : "";
             _log.Write("Engine", $"==== WinAutoRepair {WarConstants.Version} maintenance started | reason: {plan.Reason} | mode: {plan.EffectiveMode}{resumeTag} ====");
             if (plan.ScheduledOccurrenceUtc.HasValue)
-                _log.Write("Engine", $"Scheduled occurrence: {plan.ScheduledOccurrenceUtc.Value.ToLocalTime():yyyy-MM-dd HH:mm}");
+                _log.Write("Engine", $"Scheduled occurrence: {_inspector.ToLocal(plan.ScheduledOccurrenceUtc.Value):yyyy-MM-dd HH:mm}");
             _log.WriteEvent(1010, $"WinAutoRepair {WarConstants.Version}: maintenance started (reason: {plan.Reason}, mode: {plan.EffectiveMode}).");
 
             var steps = new List<StepExecutionResult>();
@@ -427,7 +420,8 @@ namespace WinAutoRepair.Core
                 if (!audit && doCleanup && sxsWanted && !ct.IsCancellationRequested)
                 {
                     DateTime? lastSxS = _state.GetUtcDate("LastWinSxSCleanupUtc");
-                    bool due = !lastSxS.HasValue || (_inspector.UtcNow - lastSxS.Value).TotalDays >= EngineDefaults.ComponentCleanupMinIntervalDays;
+                    bool due = !lastSxS.HasValue || lastSxS.Value > _inspector.UtcNow || // a date in the future came from a wrong clock
+                               (_inspector.UtcNow - lastSxS.Value).TotalDays >= EngineDefaults.ComponentCleanupMinIntervalDays;
                     if (!due)
                     {
                         _log.Write("DISM", $"Component store cleanup ran less than {EngineDefaults.ComponentCleanupMinIntervalDays} days ago; skipped.", WarLogSeverity.Verbose);
@@ -509,7 +503,6 @@ namespace WinAutoRepair.Core
             if (overall != "Failed")
                 _state.SetUtcDate("LastSuccessUtc", endUtc);
 
-            _state.AdvanceCoveredOccurrence(plan.ScheduledOccurrenceUtc);
             _state.ClearActiveCheckpoint();
             _state.SetInt("ResumeAttempts", 0);
 
@@ -766,15 +759,10 @@ namespace WinAutoRepair.Core
 
         public AgentStatusReport BuildStatusReport(EffectivePolicy policy, bool forceIdleState = false, DateTime? overrideLastEndUtc = null)
         {
-            string fmtLocal(DateTime? utc) => utc.HasValue ? utc.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) : "-";
+            string fmtLocal(DateTime? utc) => fmt(utc.HasValue ? _inspector.ToLocal(utc.Value) : (DateTime?)null);
+            string fmt(DateTime? local) => local.HasValue ? local.Value.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) : "-";
 
-            DateTime? nextLocal = policy.Agent.Enabled
-                ? ScheduleCalculator.GetNextOccurrence(policy.Schedule, _inspector.LocalNow)
-                : null;
-            // Real time on this device (with its deterministic jitter), not only the nominal time
-            if (nextLocal.HasValue)
-                nextLocal = nextLocal.Value.AddMinutes(ScheduleCalculator.GetDeterministicJitterMinutes(_inspector.MachineName, nextLocal.Value, policy.Schedule.EffectiveJitterMinutes));
-
+            DateTime? nextLocal = policy.Agent.Enabled ? _coverage.GetNextStartLocal(policy.Schedule) : null;
             long freed = _state.GetLong("LastRunFreedBytes", 0);
             DateTime? endUtc = overrideLastEndUtc ?? _state.GetUtcDate("LastRunEndUtc");
 
@@ -798,7 +786,7 @@ namespace WinAutoRepair.Core
                 LastRunFreedFormatted = FormatUtils.FormatBytes(freed),
                 LastRunRebootRequired = _state.GetInt("LastRunRebootRequired", 0) != 0,
                 LastSuccess = fmtLocal(_state.GetUtcDate("LastSuccessUtc")),
-                LastCoveredOccurrence = fmtLocal(_state.GetUtcDate("LastCoveredOccurrenceUtc")),
+                LastCoveredOccurrence = fmt(_coverage.GetCoveredLocal()),
                 LastPolicySync = fmtLocal(_state.GetUtcDate("LastPolicySyncUtc")),
                 LastDeferredReason = _state.GetString("LastDeferredReason", "-"),
                 PendingSystemReboot = string.Join(", ", _inspector.GetPendingRebootReasons()),
