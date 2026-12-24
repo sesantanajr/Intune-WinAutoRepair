@@ -34,9 +34,10 @@ namespace WinAutoRepair.Core
     }
 
     /// <summary>
-    /// Native, multi-profile file cleanup. Rules: never follows symbolic links or junctions, only deletes files older
-    /// than the target's age (by last write and creation time), skips files in use, removes emptied sub-folders (never
-    /// the root of a target), and supports a dry run (Audit mode) that only measures.
+    /// Native, multi-profile file cleanup. Rules: never follows symbolic links or junctions (an old one is removed itself,
+    /// its target is not touched), only deletes files older than the target's age (by last write and creation time), skips
+    /// files in use and excluded paths, removes empty sub-folders of the same age (never the root of a target), and supports a
+    /// dry run (Audit mode) that only measures.
     /// On Windows these folders are user-controlled while the agent runs as SYSTEM, so every object is opened, checked and
     /// deleted through one handle (<see cref="SafeDelete"/>); cleanup roots redirected by a link are skipped with a warning.
     /// </summary>
@@ -45,12 +46,15 @@ namespace WinAutoRepair.Core
         private readonly bool _dryRun;
         private readonly Func<DateTime> _now;
         private readonly IWarLogger _log;
+        private readonly PathExclusions _exclusions;
+        private readonly byte[] _listBuffer = new byte[64 * 1024];
 
-        public DiskCleaner(bool dryRun = false, Func<DateTime> now = null, IWarLogger log = null)
+        public DiskCleaner(bool dryRun = false, Func<DateTime> now = null, IWarLogger log = null, PathExclusions exclusions = null)
         {
             _dryRun = dryRun;
             _now = now ?? (() => DateTime.Now);
             _log = log;
+            _exclusions = exclusions ?? PathExclusions.None;
         }
 
         /// <summary>Builds the native targets for the enabled groups. <paramref name="windowsDir"/> etc. are injectable for tests.</summary>
@@ -93,7 +97,8 @@ namespace WinAutoRepair.Core
                     @"AppData\Local\Microsoft\Edge\User Data",
                     @"AppData\Local\Google\Chrome\User Data",
                     @"AppData\Local\BraveSoftware\Brave-Browser\User Data",
-                    @"AppData\Local\Packages\MSTeams_8wekyb3d8bbwe\LocalCache\Microsoft\MSTeams\EBWebView"
+                    @"AppData\Local\Packages\MSTeams_8wekyb3d8bbwe\LocalCache\Microsoft\MSTeams\EBWebView",
+                    @"AppData\Local\Microsoft\Olk\EBWebView" // new Outlook
                 };
                 string[] chromiumProfileCaches = { "Cache", "Code Cache", "GPUCache", "DawnCache", "DawnWebGPUCache", "DawnGraphiteCache" };
                 string[] chromiumRootCaches = { "ShaderCache", "GrShaderCache", "GraphiteDawnCache" };
@@ -239,7 +244,7 @@ namespace WinAutoRepair.Core
             if (!root.Exists || (root.Attributes & FileAttributes.ReparsePoint) != 0) return stats;
 
             var stack = new Stack<DirectoryInfo>();
-            var visited = new List<DirectoryInfo>();
+            var removable = new List<DirectoryInfo>();
             stack.Push(root);
 
             while (stack.Count > 0 && !ct.IsCancellationRequested)
@@ -256,7 +261,8 @@ namespace WinAutoRepair.Core
                         if ((sub.Attributes & FileAttributes.ReparsePoint) != 0)
                             continue; // never traverse links/junctions
                         stack.Push(sub);
-                        visited.Add(sub);
+                        // Its times are read before the cleanup itself changes them
+                        if (sub.CreationTime < cutoffLocal && sub.LastWriteTime < cutoffLocal) removable.Add(sub);
                     }
                 }
 
@@ -291,11 +297,11 @@ namespace WinAutoRepair.Core
 
             if (!_dryRun && recursive)
             {
-                for (int i = visited.Count - 1; i >= 0 && !ct.IsCancellationRequested; i--)
+                for (int i = removable.Count - 1; i >= 0 && !ct.IsCancellationRequested; i--)
                 {
                     try
                     {
-                        DirectoryInfo d = visited[i];
+                        DirectoryInfo d = removable[i];
                         d.Refresh();
                         if (d.Exists && !d.EnumerateFileSystemInfos().Any())
                             d.Delete();
@@ -318,69 +324,65 @@ namespace WinAutoRepair.Core
         private enum BoundOutcome { Deleted, NotOld, Gone, Skipped }
 
         /// <summary>
-        /// Windows counterpart of <see cref="CleanDirectory"/>: same rules and counts, but every folder is re-validated by
-        /// handle before it is listed and every file/folder is checked and deleted through its own handle, so a junction or
-        /// object-manager link swapped in after a check can never redirect a delete or attribute change.
+        /// Windows counterpart of <see cref="CleanDirectory"/>: every folder is validated and listed through one handle and every
+        /// file, link and folder is checked and deleted through its own, so a junction or object-manager link swapped in after
+        /// a check can never redirect a delete or attribute change. Paths longer than 260 characters work like any other.
         /// </summary>
-        private CleanupStats CleanDirectoryBound(string rootPath, string filePattern, DateTime cutoffLocal, bool recursive, CancellationToken ct)
+        /// <param name="purge">The content of a deleted (recycled) folder: everything in it goes, whatever its reparse tag.</param>
+        private CleanupStats CleanDirectoryBound(string rootPath, string filePattern, DateTime cutoffLocal, bool recursive, CancellationToken ct, bool purge = false)
         {
             var stats = new CleanupStats();
             string root = OpenCleanupRoot(rootPath, stats);
-            if (root == null) return stats;
+            if (root == null || _exclusions.Covers(root)) return stats;
 
             string pattern = string.IsNullOrEmpty(filePattern) ? "*" : filePattern;
             var stack = new Stack<string>();
-            var visited = new List<string>();
+            var removable = new List<string>(); // parents before their children
             stack.Push(root);
 
             while (stack.Count > 0 && !ct.IsCancellationRequested)
             {
                 string current = stack.Pop();
-                FileInfo[] files;
-
-                // The folder is listed only while a handle proves it is still the plain folder inside the root
-                if (SafeDelete.Open(current, SafeDelete.EntryKind.Directory, forDelete: false, out SafeDelete.Entry parent) != SafeDelete.OpenResult.Opened)
+                List<FolderEntry> entries;
+                if (SafeDelete.Open(current, SafeDelete.EntryKind.Directory, forDelete: false, out SafeDelete.Entry folder, toList: true) != SafeDelete.OpenResult.Opened)
                 {
                     stats.Skipped++;
                     continue;
                 }
-                using (parent)
+                using (folder)
                 {
-                    if (!parent.IsPlainAt(current, root, allowRoot: true))
+                    entries = folder.IsPlainAt(current, root, allowRoot: true) ? FolderEntry.List(folder.Handle, _listBuffer) : null;
+                    if (entries == null)
                     {
                         stats.Skipped++;
                         continue;
                     }
-
-                    var currentDir = new DirectoryInfo(current);
-                    if (recursive)
-                    {
-                        DirectoryInfo[] subDirs;
-                        try { subDirs = currentDir.GetDirectories(); }
-                        catch { stats.Skipped++; subDirs = new DirectoryInfo[0]; }
-                        foreach (DirectoryInfo sub in subDirs)
-                        {
-                            if ((sub.Attributes & FileAttributes.ReparsePoint) != 0)
-                                continue; // never traverse links/junctions
-                            string child = SafeDelete.Join(current, sub.Name);
-                            stack.Push(child);
-                            visited.Add(child);
-                        }
-                    }
-
-                    try { files = currentDir.GetFiles(pattern); }
-                    catch { stats.Skipped++; continue; }
+                    // A folder goes only when it was old before this cleanup touched it: an installer may have just created it.
+                    if (recursive && current != root && folder.NewestTimeLocal < cutoffLocal) removable.Add(current);
                 }
 
-                foreach (FileInfo fi in files)
+                foreach (FolderEntry item in entries)
                 {
                     if (ct.IsCancellationRequested) break;
-                    string path = SafeDelete.Join(current, fi.Name);
+                    string path = SafeDelete.Join(current, item.Name);
+                    if (_exclusions.Covers(path)) continue;
                     try
                     {
-                        if ((fi.Attributes & FileAttributes.ReparsePoint) != 0) { DeleteLinkOnlyBound(path, root); continue; }
-                        DateTime stamp = fi.CreationTime > fi.LastWriteTime ? fi.CreationTime : fi.LastWriteTime;
-                        if (stamp >= cutoffLocal) continue;
+                        FolderEntry.Handling handling = item.Treatment;
+                        if (handling == FolderEntry.Handling.Link || (purge && handling == FolderEntry.Handling.LeaveAlone))
+                        {
+                            if (item.IsDirectory ? recursive && pattern == "*" : Wildcard.IsMatch(item.Name, pattern))
+                                DeleteLinkBound(path, root, cutoffLocal);
+                            continue;
+                        }
+                        if (handling == FolderEntry.Handling.LeaveAlone) continue;
+                        if (item.IsDirectory)
+                        {
+                            if (recursive) stack.Push(path);
+                            continue;
+                        }
+                        if (item.NewestTimeLocal >= cutoffLocal || !Wildcard.IsMatch(item.Name, pattern)) continue;
+
                         BoundOutcome outcome = DeleteOldFileBound(path, root, cutoffLocal, out long len);
                         if (outcome == BoundOutcome.Skipped) { stats.Skipped++; continue; }
                         if (outcome != BoundOutcome.Deleted) continue;
@@ -394,22 +396,19 @@ namespace WinAutoRepair.Core
                 }
             }
 
-            if (!_dryRun && recursive)
+            for (int i = removable.Count - 1; i >= 0 && !_dryRun && !ct.IsCancellationRequested; i--)
             {
-                for (int i = visited.Count - 1; i >= 0 && !ct.IsCancellationRequested; i--)
+                try
                 {
-                    try
+                    if (SafeDelete.Open(removable[i], SafeDelete.EntryKind.Directory, forDelete: true, out SafeDelete.Entry d) != SafeDelete.OpenResult.Opened)
+                        continue;
+                    using (d)
                     {
-                        if (SafeDelete.Open(visited[i], SafeDelete.EntryKind.Directory, forDelete: true, out SafeDelete.Entry d) != SafeDelete.OpenResult.Opened)
-                            continue;
-                        using (d)
-                        {
-                            // Never the root; the delete itself fails while the folder still has entries
-                            if (d.IsPlainAt(visited[i], root)) SafeDelete.Delete(d);
-                        }
+                        // Never the root; the delete itself fails while the folder still has entries
+                        if (d.IsPlainAt(removable[i], root)) SafeDelete.Delete(d);
                     }
-                    catch { }
                 }
+                catch { }
             }
             return stats;
         }
@@ -446,27 +445,24 @@ namespace WinAutoRepair.Core
             using (entry)
             {
                 if (!entry.IsPlainAt(path, root)) return BoundOutcome.Skipped;
-                DateTime stamp = entry.CreationTimeLocal > entry.LastWriteTimeLocal ? entry.CreationTimeLocal : entry.LastWriteTimeLocal;
-                if (stamp >= cutoffLocal) return BoundOutcome.NotOld;
+                if (entry.NewestTimeLocal >= cutoffLocal) return BoundOutcome.NotOld;
                 length = entry.Length;
                 if (!_dryRun && !SafeDelete.Delete(entry)) return BoundOutcome.Skipped;
                 return BoundOutcome.Deleted;
             }
         }
 
-        /// <summary>A file symlink inside a temp/cache folder: the link itself is removed through its own handle, never its target.</summary>
-        private void DeleteLinkOnlyBound(string path, string root)
+        /// <summary>An old junction or symbolic link inside a cleanup folder: the link itself is removed through its own handle, never its target.</summary>
+        private void DeleteLinkBound(string path, string root, DateTime cutoffLocal)
         {
             if (_dryRun) return;
-            try
+            if (SafeDelete.Open(path, SafeDelete.EntryKind.Any, forDelete: true, out SafeDelete.Entry entry) != SafeDelete.OpenResult.Opened) return;
+            using (entry)
             {
-                if (SafeDelete.Open(path, SafeDelete.EntryKind.File, forDelete: true, out SafeDelete.Entry entry) != SafeDelete.OpenResult.Opened) return;
-                using (entry)
-                {
-                    if (entry.IsLinkAt(path, root)) SafeDelete.Delete(entry);
-                }
+                if (!entry.IsLinkAt(path, root) || entry.NewestTimeLocal >= cutoffLocal) return;
+                if (FolderEntry.IsVolumeMountPoint(SafeDelete.ReadReparseData(entry))) return; // a disk mounted in a folder
+                SafeDelete.Delete(entry);
             }
-            catch { }
         }
 
         /// <summary>Windows counterpart of the per-drive part of <see cref="CleanRecycleBins"/>: the bin and each SID folder are validated roots.</summary>
@@ -474,7 +470,7 @@ namespace WinAutoRepair.Core
         {
             var stats = new CleanupStats();
             string bin = OpenCleanupRoot(Path.Combine(driveRoot, "$Recycle.Bin"), stats);
-            if (bin == null) return stats;
+            if (bin == null || _exclusions.Covers(bin)) return stats;
 
             DirectoryInfo[] sidDirs;
             try { sidDirs = new DirectoryInfo(bin).GetDirectories(); }
@@ -507,6 +503,7 @@ namespace WinAutoRepair.Core
         {
             string metaPath = SafeDelete.Join(sidRoot, metaName);
             string payloadPath = SafeDelete.Join(sidRoot, "$R" + metaName.Substring(2));
+            if (_exclusions.Touches(payloadPath)) return;
 
             SafeDelete.OpenResult result = SafeDelete.Open(metaPath, SafeDelete.EntryKind.File, forDelete: !_dryRun, out SafeDelete.Entry meta);
             if (result == SafeDelete.OpenResult.NotFound) return;
@@ -536,7 +533,7 @@ namespace WinAutoRepair.Core
 
                         if (payload.IsDirectory && !isLink)
                         {
-                            stats.Add(CleanDirectoryBound(payloadPath, "*", DateTime.MaxValue, recursive: true, ct));
+                            stats.Add(CleanDirectoryBound(payloadPath, "*", DateTime.MaxValue, recursive: true, ct, purge: true));
                             payloadGone = !_dryRun && SafeDelete.Delete(payload); // fails while anything is left inside
                         }
                         else

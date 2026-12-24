@@ -67,8 +67,7 @@ namespace WinAutoRepair.Core.Tests
             string outside = MakeFile(Path.Combine("Precious", "keep.docx"));
             MakeFile(Path.Combine("Cache", "x.bin"));
             string link = Path.Combine(_root, "Cache", "link-to-precious");
-            try { Directory.CreateSymbolicLink(link, Path.Combine(_root, "Precious")); }
-            catch (Exception) { return; } // no symlink privilege on this host: covered by the Windows integration tests
+            TestFs.CreateDirectoryLink(link, Path.Combine(_root, "Precious"));
 
             var target = new CleanupTarget { PathPattern = Path.Combine(_root, "Cache"), MinAgeDays = 0 };
             CleanupStats s = CleanerAt(0).Clean(target, CancellationToken.None);

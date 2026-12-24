@@ -81,36 +81,41 @@ namespace WinAutoRepair.Core
         /// <summary>One open file system object with the facts read from its handle.</summary>
         internal sealed class Entry : IDisposable
         {
-            internal Entry(SafeFileHandle handle, EntryKind kind, string finalPath, ByHandleFileInformation info)
+            internal Entry(SafeFileHandle handle, EntryKind kind, string finalPath, ByHandleFileInformation info, uint reparseTag)
             {
                 Handle = handle;
                 Kind = kind;
                 FinalPath = finalPath;
                 Attributes = info.FileAttributes;
+                ReparseTag = reparseTag;
                 LinkCount = info.NumberOfLinks;
                 Length = ((long)info.FileSizeHigh << 32) | info.FileSizeLow;
-                CreationTimeLocal = ToLocal(info.CreationTimeHigh, info.CreationTimeLow);
-                LastWriteTimeLocal = ToLocal(info.LastWriteTimeHigh, info.LastWriteTimeLow);
+                NewestTimeLocal = FolderEntry.Newest(
+                    ((long)info.CreationTimeHigh << 32) | info.CreationTimeLow,
+                    ((long)info.LastWriteTimeHigh << 32) | info.LastWriteTimeLow);
+                LastWriteTimeLocal = FolderEntry.Newest(0, ((long)info.LastWriteTimeHigh << 32) | info.LastWriteTimeLow);
             }
 
             internal SafeFileHandle Handle { get; }
             internal EntryKind Kind { get; }
             internal string FinalPath { get; }
             internal uint Attributes { get; }
+            internal uint ReparseTag { get; }
             internal uint LinkCount { get; }
             internal long Length { get; }
-            internal DateTime CreationTimeLocal { get; }
+            /// <summary>The newer of the creation and last write times: the age that the cleanup compares.</summary>
+            internal DateTime NewestTimeLocal { get; }
             internal DateTime LastWriteTimeLocal { get; }
             internal bool IsDirectory => (Attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
             internal bool IsReparsePoint => (Attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
 
             /// <summary>
-            /// A plain object of the requested kind (no reparse point; files with a single link) whose final path is exactly
-            /// <paramref name="expectedPath"/> and lies inside <paramref name="root"/>.
+            /// A plain object of the requested kind (no link or placeholder; files with a single link) whose final path is
+            /// exactly <paramref name="expectedPath"/> and lies inside <paramref name="root"/>.
             /// </summary>
             internal bool IsPlainAt(string expectedPath, string root, bool allowRoot = false)
             {
-                if (IsReparsePoint) return false;
+                if (FolderEntry.HandlingOf(Attributes, ReparseTag) != FolderEntry.Handling.Plain) return false;
                 if ((Kind == EntryKind.Directory && !IsDirectory) || (Kind == EntryKind.File && IsDirectory)) return false;
                 if (!IsDirectory && LinkCount > 1) return false;
                 return IsSamePath(FinalPath, expectedPath) && IsInsideRoot(FinalPath, root, allowRoot);
@@ -124,24 +129,18 @@ namespace WinAutoRepair.Core
             }
 
             public void Dispose() => Handle.Dispose();
-
-            private static DateTime ToLocal(uint high, uint low)
-            {
-                long ticks = ((long)high << 32) | low;
-                try { return DateTime.FromFileTimeUtc(ticks).ToLocalTime(); }
-                catch (ArgumentOutOfRangeException) { return DateTime.MaxValue; } // unreadable stamp: treated as new, never deleted
-            }
         }
 
         /// <summary>
         /// Opens <paramref name="path"/> (fully qualified) with FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES and, when
         /// <paramref name="forDelete"/>, DELETE; share read/write/delete. Directories (and <see cref="EntryKind.Any"/>) also
-        /// use FILE_FLAG_BACKUP_SEMANTICS, so a file path swapped for a folder fails to open.
+        /// use FILE_FLAG_BACKUP_SEMANTICS, so a file path swapped for a folder fails to open. <paramref name="toList"/> adds
+        /// the access that <see cref="FolderEntry.List"/> needs.
         /// </summary>
-        internal static OpenResult Open(string path, EntryKind kind, bool forDelete, out Entry entry)
+        internal static OpenResult Open(string path, EntryKind kind, bool forDelete, out Entry entry, bool toList = false)
         {
             entry = null;
-            uint access = FILE_READ_ATTRIBUTES | (forDelete ? DELETE : 0u);
+            uint access = FILE_READ_ATTRIBUTES | (forDelete ? DELETE : 0u) | (toList ? FILE_LIST_DIRECTORY | SYNCHRONIZE : 0u);
             uint flags = FILE_FLAG_OPEN_REPARSE_POINT | (kind == EntryKind.File ? 0u : FILE_FLAG_BACKUP_SEMANTICS);
             SafeFileHandle handle = CreateFileW(ToExtendedPath(path), access, FILE_SHARE_ALL, IntPtr.Zero, OPEN_EXISTING, flags, IntPtr.Zero);
             if (handle.IsInvalid)
@@ -152,13 +151,25 @@ namespace WinAutoRepair.Core
             }
 
             string finalPath;
-            if (!GetFileInformationByHandle(handle, out ByHandleFileInformation info) || (finalPath = GetFinalPath(handle)) == null)
+            var tag = new FileAttributeTagInfo();
+            if (!GetFileInformationByHandle(handle, out ByHandleFileInformation info) || (finalPath = GetFinalPath(handle)) == null ||
+                ((info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 &&
+                 !GetFileInformationByHandleEx(handle, FileAttributeTagInfoClass, out tag, (uint)Marshal.SizeOf(typeof(FileAttributeTagInfo)))))
             {
                 handle.Dispose();
                 return OpenResult.Failed;
             }
-            entry = new Entry(handle, kind, finalPath, info);
+            entry = new Entry(handle, kind, finalPath, info, tag.ReparseTag);
             return OpenResult.Opened;
+        }
+
+        /// <summary>The raw reparse data of an open link, or null.</summary>
+        internal static byte[] ReadReparseData(Entry entry)
+        {
+            var buffer = new byte[16 * 1024];
+            if (!DeviceIoControl(entry.Handle, FSCTL_GET_REPARSE_POINT, IntPtr.Zero, 0, buffer, (uint)buffer.Length, out uint read, IntPtr.Zero)) return null;
+            Array.Resize(ref buffer, (int)read);
+            return buffer;
         }
 
         /// <summary>
@@ -217,6 +228,8 @@ namespace WinAutoRepair.Core
         }
 
         private const uint DELETE = 0x00010000;
+        private const uint SYNCHRONIZE = 0x00100000;
+        private const uint FILE_LIST_DIRECTORY = 0x0001;
         private const uint FILE_READ_ATTRIBUTES = 0x0080;
         private const uint FILE_WRITE_ATTRIBUTES = 0x0100;
         private const uint FILE_SHARE_ALL = 0x1 | 0x2 | 0x4; // read | write | delete
@@ -232,7 +245,9 @@ namespace WinAutoRepair.Core
         private const uint VOLUME_NAME_DOS = 0x0;
         private const int FileBasicInfoClass = 0;
         private const int FileDispositionInfo = 4;
+        private const int FileAttributeTagInfoClass = 9;
         private const int FileDispositionInfoEx = 21;
+        private const uint FSCTL_GET_REPARSE_POINT = 0x000900A8;
         private const uint FILE_DISPOSITION_FLAG_DELETE = 0x1;
         private const uint FILE_DISPOSITION_FLAG_POSIX_SEMANTICS = 0x2;
         private const uint FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE = 0x10;
@@ -261,6 +276,13 @@ namespace WinAutoRepair.Core
         }
 
         [StructLayout(LayoutKind.Sequential)]
+        private struct FileAttributeTagInfo
+        {
+            public uint FileAttributes;
+            public uint ReparseTag;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
         private struct FileBasicInfo
         {
             public long CreationTime;   // 0 = unchanged
@@ -279,6 +301,13 @@ namespace WinAutoRepair.Core
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool GetFileInformationByHandle(SafeFileHandle hFile, out ByHandleFileInformation lpFileInformation);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetFileInformationByHandleEx(SafeFileHandle hFile, int fileInformationClass, out FileAttributeTagInfo lpFileInformation, uint dwBufferSize);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool DeviceIoControl(SafeFileHandle hDevice, uint dwIoControlCode, IntPtr lpInBuffer, uint nInBufferSize,
+            [Out] byte[] lpOutBuffer, uint nOutBufferSize, out uint lpBytesReturned, IntPtr lpOverlapped);
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern uint GetFinalPathNameByHandleW(SafeFileHandle hFile, [Out] char[] lpszFilePath, uint cchFilePath, uint dwFlags);
