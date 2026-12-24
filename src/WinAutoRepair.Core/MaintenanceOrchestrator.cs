@@ -101,6 +101,9 @@ namespace WinAutoRepair.Core
         /// <summary>Adds the self-update fields to the status block of WinAutoRepair-Summary.json.</summary>
         public Action<AgentStatusReport, EffectivePolicy> StatusExtension { get; set; }
 
+        /// <summary>Starts keeping the device awake; the result ends it.</summary>
+        public Func<IDisposable> KeepAwake { get; set; }
+
         public void NotifySystemWakeOrResume()
         {
             Volatile.Write(ref _lastWakeTicks, _inspector.Uptime.Ticks);
@@ -386,7 +389,8 @@ namespace WinAutoRepair.Core
             try
             {
                 if (IsHeldBack(policy, plan)) return false;
-                exitCode = ExecuteCycleCore(policy, plan, serviceShutdownCt);
+                using (policy.Safeguards.KeepAwake ? KeepAwake?.Invoke() : null)
+                    exitCode = ExecuteCycleCore(policy, plan, serviceShutdownCt);
                 return true;
             }
             finally
@@ -719,6 +723,13 @@ namespace WinAutoRepair.Core
                 _log.Write("Engine", msg, WarLogSeverity.Error);
                 steps.Add(new StepExecutionResult { StepId = "DiskSpaceCheck", DisplayName = "Free space check", Status = "Failed", Detail = msg });
                 return;
+            }
+
+            // System files on a damaged file system break again: its state comes before theirs
+            if (policy.Repair.CheckFileSystem)
+            {
+                Checkpointed("CheckDisk", finished, steps, () => _tools.RunCheckDisk(ct));
+                if (ct.IsCancellationRequested) return;
             }
 
             // DISM first: SFC repairs from the component store, so the store must be healthy.

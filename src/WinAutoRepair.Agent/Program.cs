@@ -139,6 +139,9 @@ namespace WinAutoRepair.Agent
             Console.WriteLine($"  Last policy sync        : {report.LastPolicySync}");
             Console.WriteLine($"  Deferred                : {report.LastDeferredReason}");
             Console.WriteLine($"  Pending OS restart      : {(string.IsNullOrEmpty(report.PendingSystemReboot) ? "None" : report.PendingSystemReboot)}");
+            Console.WriteLine($"  Free space              : {report.SystemDriveFree}");
+            Console.WriteLine($"  Low disk space cleanup  : {report.LowDiskSpaceCleanup}");
+            Console.WriteLine($"  Last cleanup            : {report.LastCleanup}");
             Console.WriteLine($"  Uninstall protection    : {(report.UninstallProtection ? "On" : "Off")}");
             Console.WriteLine($"  Log (CMTrace)           : {report.MainLogFile}");
             Console.WriteLine($"  JSON summary            : {report.SummaryJsonFile}");
@@ -202,6 +205,7 @@ namespace WinAutoRepair.Agent
             var tools = new WindowsToolExecutor(log, inspector);
             var orchestrator = new MaintenanceOrchestrator(state, inspector, tools, log, useGlobalMutex: true);
             orchestrator.StatusExtension = WinAutoRepairService.CreateSelfUpdateManager(state, inspector, log).FillStatus;
+            orchestrator.KeepAwake = () => new KeepAwake(inspector);
 
             using (var cts = new CancellationTokenSource())
             {

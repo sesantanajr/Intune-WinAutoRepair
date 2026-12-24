@@ -73,6 +73,7 @@ namespace WinAutoRepair.Agent
             _orchestrator = new MaintenanceOrchestrator(_state, _inspector, tools, _log, useGlobalMutex: true);
             _selfUpdate = CreateSelfUpdateManager(_state, _inspector, _log);
             _orchestrator.StatusExtension = _selfUpdate.FillStatus;
+            _orchestrator.KeepAwake = () => new KeepAwake(_inspector);
 
             _state.SetString("Version", WarConstants.Version);
             _state.SetUtcDate("ServiceStartedUtc", DateTime.UtcNow);

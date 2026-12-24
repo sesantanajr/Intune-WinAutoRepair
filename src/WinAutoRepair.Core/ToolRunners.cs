@@ -174,7 +174,7 @@ namespace WinAutoRepair.Core
 
             IReadOnlyList<string> profiles = SystemPaths.UserProfiles();
             IReadOnlyList<CleanupTarget> targets = DiskCleaner.BuildTargets(policy.Cleanup, profiles, SystemPaths.WindowsDir, SystemPaths.ProgramData, includeWuCache);
-            var cleaner = new DiskCleaner(dryRun, log: _log);
+            var cleaner = new DiskCleaner(dryRun, log: _log, exclusions: PathExclusions.Parse(policy.Cleanup.ExcludedPaths, profiles));
             var perGroup = new Dictionary<CleanupGroup, CleanupStats>();
 
             foreach (CleanupTarget t in targets)
@@ -246,10 +246,11 @@ namespace WinAutoRepair.Core
                 return step;
             }
 
-            var wanted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (CleanupGroup g in policy.Cleanup.EnabledGroups())
-                foreach (string h in WarConstants.CleanmgrHandlers[g])
-                    wanted.Add(h);
+            PathExclusions exclusions = PathExclusions.Parse(policy.Cleanup.ExcludedPaths, SystemPaths.UserProfiles());
+            var wanted = new HashSet<string>(CleanmgrHandlers.Select(policy.Cleanup, exclusions, RegisteredFolders), StringComparer.OrdinalIgnoreCase);
+            List<string> spared = CleanmgrHandlers.Select(policy.Cleanup, PathExclusions.None, RegisteredFolders).Where(h => !wanted.Contains(h)).ToList();
+            if (spared.Count > 0)
+                _log.Write("Cleanmgr", $"Handlers skipped because they work in an excluded folder: {string.Join("; ", spared)}");
 
             List<string> applied = ConfigureVolumeCacheFlags(wanted);
             if (applied.Count == 0)
@@ -288,6 +289,24 @@ namespace WinAutoRepair.Core
                 step.Detail = $"Freed {FormatUtils.FormatBytes(step.FreedBytes)} ({applied.Count} handlers).";
             }
             return Report("Cleanmgr", step);
+        }
+
+        /// <summary>The folders that Windows registers for a Disk Cleanup handler, separated by '|', or null.</summary>
+        private static string RegisteredFolders(string handler)
+        {
+            try
+            {
+                using (RegistryKey hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+                using (RegistryKey key = hklm.OpenSubKey(WarConstants.VolumeCachesKey + "\\" + handler, writable: false))
+                {
+                    object folder = key?.GetValue("Folder");
+                    return folder is string[] list ? string.Join("|", list) : folder as string;
+                }
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         private List<string> ConfigureVolumeCacheFlags(HashSet<string> wantedHandlers)

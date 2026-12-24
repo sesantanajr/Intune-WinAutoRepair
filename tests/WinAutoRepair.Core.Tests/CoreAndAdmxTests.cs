@@ -46,6 +46,7 @@ namespace WinAutoRepair.Core.Tests
         public Func<string, CancellationToken, StepExecutionResult> OnDism { get; set; }
         public Func<bool, CancellationToken, StepExecutionResult> OnSfc { get; set; }
         public Action OnFileCleanup { get; set; }
+        public Func<StepExecutionResult> OnCheckDisk { get; set; }
 
         public StepExecutionResult RunDism(EffectivePolicy policy, string operation, CancellationToken ct)
         {
@@ -83,6 +84,7 @@ namespace WinAutoRepair.Core.Tests
         public StepExecutionResult RunCheckDisk(CancellationToken ct)
         {
             Calls.Add("CheckDisk");
+            if (OnCheckDisk != null) return OnCheckDisk();
             return new StepExecutionResult { DisplayName = "File system check", Status = "Success", HealthCode = "Healthy" };
         }
     }
