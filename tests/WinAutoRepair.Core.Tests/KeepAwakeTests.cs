@@ -42,6 +42,20 @@ namespace WinAutoRepair.Core.Tests
         }
 
         [Fact]
+        public void A_Failed_Look_At_The_Power_Does_Not_End_The_Service()
+        {
+            var inspector = new FakeSystemInspector { Power = Charger };
+            var request = new FakePowerRequest();
+            using (var awake = new KeepAwake(inspector, request))
+            {
+                inspector.Power = null; // the query fails on the timer thread, where an exception would end the whole service
+                awake.OnTimer();
+                Assert.True(request.Held);
+            }
+            Assert.False(request.Held);
+        }
+
+        [Fact]
         public void A_Desktop_Stays_Awake_From_The_Start()
         {
             var request = new FakePowerRequest();

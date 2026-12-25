@@ -35,7 +35,13 @@ namespace WinAutoRepair.Core
             _inspector = inspector;
             _request = request;
             Update();
-            _timer = new Timer(_ => Update(), null, CheckEvery, CheckEvery);
+            _timer = new Timer(_ => OnTimer(), null, CheckEvery, CheckEvery);
+        }
+
+        /// <summary>Runs on a timer thread, where an exception that nobody catches ends the whole service.</summary>
+        internal void OnTimer()
+        {
+            try { Update(); } catch { }
         }
 
         /// <summary>Looks at the power again: the charger may have been plugged in or out.</summary>

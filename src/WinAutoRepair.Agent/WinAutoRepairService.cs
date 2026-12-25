@@ -66,6 +66,8 @@ namespace WinAutoRepair.Agent
             _inspector = new WindowsSystemInspector();
             _log = new CmTraceLogger(echoConsole: false);
 
+            AppDomain.CurrentDomain.UnhandledException += (sender, e) => CrashReport.Write(_log, e.ExceptionObject as Exception);
+
             EffectivePolicy initialPolicy = PolicyLoader.Load();
             _log.Configure(initialPolicy.Agent.VerboseLogging, readOnly: false);
 

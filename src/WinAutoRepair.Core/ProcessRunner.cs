@@ -237,8 +237,8 @@ namespace WinAutoRepair.Core
 
     public static class ProcessOutputDecoder
     {
-        private static readonly Regex DismProgressBar = new Regex(@"^\s*\[[=\s\d\.,%]*\]\s*", RegexOptions.Compiled);
-        private static readonly Regex PercentLine = new Regex(@"\d{1,3}(?:[\.,]\d+)?\s?%", RegexOptions.Compiled);
+        private static readonly Regex DismProgressBar = new Regex(@"^\s*\[[=\s\d\.,%]*\]\s*");
+        private static readonly Regex PercentLine = new Regex(@"\d{1,3}(?:[\.,]\d+)?\s?%");
 
         /// <summary>Decodes UTF-16 (sfc.exe) or OEM code page output, dropping progress bars and duplicates.</summary>
         public static IReadOnlyList<string> DecodeToolOutput(byte[] bytes)

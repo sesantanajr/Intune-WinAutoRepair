@@ -46,6 +46,7 @@ namespace WinAutoRepair.Core
 
         public const string EventSource = "WinAutoRepair";
         public const string EventLogName = "Application";
+        public const int EventServiceCrashed = 1024;
 
         public const string ExecutionMutexName = @"Global\WinAutoRepair.Execution";
         public const int ServiceControlTriggerNow = 128;

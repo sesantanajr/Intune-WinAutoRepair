@@ -1,4 +1,5 @@
 using System;
+using System.Runtime;
 using System.Threading;
 
 namespace WinAutoRepair.Core
@@ -48,10 +49,22 @@ namespace WinAutoRepair.Core
             catch (Exception ex)
             {
                 if (ex.Message != _lastError)
-                    _log.Write("Service", $"Unhandled error in the service loop: {ex.Message}", WarLogSeverity.Error);
+                    _log.Write("Service", $"Unhandled error in the service loop: {ex}", WarLogSeverity.Error); // with the stack: where to look
                 _lastError = ex.Message;
             }
             return rest > ShortestRest ? rest : ShortestRest;
+        }
+
+        /// <summary>
+        /// Gives back what the run used (tool output, lists of files). The service now rests for hours or days and allocates
+        /// too little for the garbage collector to start by itself.
+        /// </summary>
+        private static void ReleaseMemory()
+        {
+            GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
         }
 
         private TimeSpan StartWhatIsDue(CancellationToken stop)
@@ -70,7 +83,10 @@ namespace WinAutoRepair.Core
             PendingCyclePlan plan = _orchestrator.SyncPolicyAndEvaluate(policy);
             if (stop.IsCancellationRequested) return Heartbeat;
             if (plan != null && _orchestrator.TryExecuteCycle(policy, plan, stop, out _))
+            {
+                ReleaseMemory();
                 return ShortestRest; // something else may be due by now
+            }
 
             SelfUpdatePlan update = _selfUpdate.Evaluate(policy, ExecutionLock.IsHeldByAnotherProcess());
             if (update != null)
