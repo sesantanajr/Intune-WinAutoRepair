@@ -147,6 +147,26 @@ namespace WinAutoRepair.Core.Tests
         }
 
         [Fact]
+        public void The_Log_Shows_What_A_Changed_Policy_Turned_On()
+        {
+            var d = new Device(_work) { Policies = Device.DailyAtTwo() };
+            d.Live(TimeSpan.FromMinutes(5));
+            string first = Assert.Single(d.LinesWith("Policy applied"));
+            Assert.Contains("wait for the user off, low disk space cleanup off", first);
+            Assert.DoesNotContain("run token", first);
+
+            d.Policies.Set("UserActivity", "Enabled", 1);
+            d.Policies.Set("LowDiskSpace", "Enabled", 1);
+            d.Policies.Set("OnDemand", "Enabled", 1);
+            d.Policies.Set("OnDemand", "RunToken", "INC-4711");
+            d.Live(TimeSpan.FromMinutes(5));
+
+            string second = d.LinesWith("Policy applied").Last();
+            Assert.Contains("wait for the user on, low disk space cleanup on", second);
+            Assert.Contains("run token INC-4711", second);
+        }
+
+        [Fact]
         public void Nothing_Starts_Until_A_New_Policy_Has_Been_Quiet_For_Ten_Seconds()
         {
             var d = new Device(_work) { Policies = Device.DailyAtTwo() };

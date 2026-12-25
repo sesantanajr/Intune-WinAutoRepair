@@ -163,9 +163,11 @@ namespace WinAutoRepair.Core
             if (policyChanged)
             {
                 _state.SetString("PolicyFingerprint", polFp);
+                string token = policy.OnDemand.Enabled && policy.OnDemand.RunToken.Length > 0 ? $", run token {policy.OnDemand.RunToken}" : "";
                 _log.Write("Policy", $"Policy applied (maintenance {(policy.Agent.Enabled ? "enabled" : "standby")}, mode {policy.Agent.OperationMode}, " +
                                      $"schedule {ScheduleCalculator.DescribeSchedule(policy.Schedule)}, cleanup [{string.Join(", ", policy.Cleanup.EnabledGroups())}], " +
-                                     $"self-update {(policy.SelfUpdate.Enabled ? "on" : "off")}, uninstall protection {(policy.UninstallProtection.IsActive ? "on" : "off")}).");
+                                     $"wait for the user {(policy.UserActivity.Enabled ? "on" : "off")}, low disk space cleanup {(policy.LowDiskSpace.Enabled ? "on" : "off")}, " +
+                                     $"self-update {(policy.SelfUpdate.Enabled ? "on" : "off")}, uninstall protection {(policy.UninstallProtection.IsActive ? "on" : "off")}{token}).");
                 foreach (string warning in policy.Warnings)
                     _log.Write("Policy", warning, WarLogSeverity.Warning);
             }
