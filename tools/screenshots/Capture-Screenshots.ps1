@@ -11,17 +11,18 @@
       * writes a realistic configuration to the local GPO (Machine\Registry.pol) and applies it with gpupdate,
         so HKLM\SOFTWARE\Policies\WinAutoRepair is populated and gpedit.msc shows the policies as "Enabled";
       * builds and installs WinAutoRepair.msi (tools\Build-Release.ps1), then runs a real disk cleanup
-        (WinAutoRepair.exe run --cleanup-only --force) in a visible console, followed by WinAutoRepair.exe status;
+        (WinAutoRepair.exe run --cleanup-only --force) in a visible console, followed by WinAutoRepair.exe status,
+        an on-demand audit in the service and WinAutoRepair.exe history;
       * drives gpedit.msc, services.msc and regedit.exe with UI Automation and saves PNG screenshots.
 
-    Output PNG files: gpedit-tree.png, gpedit-cleanup.png, gpedit-schedule.png, gpedit-selfupdate.png,
-    services-msi.png, regedit.png, console-run.png, console-status.png.
+    Output PNG files: gpedit-tree.png, one gpedit-<policy>.png per policy dialog (see Invoke-GpeditCaptures),
+    services-msi.png, regedit.png, console-run.png, console-status.png, console-history.png.
 
     DO NOT run this on a production machine: it overwrites the local Group Policy object and system settings.
 
 .PARAMETER Part
-    Ui      : gpedit (tree + 3 policy dialogs), Windows Services and Registry Editor.
-    Console : PowerShell console with "run --cleanup-only --force" and "status", plus the real logs.
+    Ui      : gpedit (tree + policy dialogs), Windows Services and Registry Editor.
+    Console : PowerShell console with "run --cleanup-only --force", "status" and "history", plus the real logs.
     All     : both.
 
 .PARAMETER OutDir
@@ -415,13 +416,22 @@ function Get-PolicyEntries {
     & $add 'Safeguards' 'MinBatteryPercent' 20
     & $add 'Safeguards' 'PauseOnBatterySaver' 0
     & $add 'Safeguards' 'SkipDismOnMeteredNetwork' 1
-    # 6 - Disk cleanup: the defaults of the ADML presentation (they match the schema defaults)
+    & $add 'Safeguards' 'KeepAwake' 1
+    # 5 - Wait until nobody is using the device: up to 24 hours
+    & $add 'UserActivity' 'Enabled' 1
+    & $add 'UserActivity' 'MaxWaitHours' 24
+    # 7 - Disk cleanup: the defaults of the ADML presentation (they match the schema defaults), and two sample exclusions
     & $add 'Cleanup' 'Configured' 1
     $cleanup = $AdmlXml.policyDefinitionResources.resources.presentationTable.presentation | Where-Object { $_.id -eq 'WAR_Cleanup' }
     if (-not $cleanup) { throw "ADML presentation 'WAR_Cleanup' not found" }
     foreach ($cb in $cleanup.checkBox) { & $add 'Cleanup' $cb.refId ([int]($cb.defaultChecked -eq 'true')) }
     foreach ($nb in $cleanup.decimalTextBox) { & $add 'Cleanup' $nb.refId ([int]$nb.defaultValue) }
-    # 7 - Agent self-update: enabled with the defaults (official GitHub releases, weekly on Tuesday at 12:00, delay up to 120 minutes)
+    & $add 'Cleanup' 'ExcludedPaths' 'C:\Windows\Temp\Contoso;%LOCALAPPDATA%\Temp\ContosoApp'
+    # 8 - Clean up when disk space is low: below 10 GB, at most once a day
+    & $add 'LowDiskSpace' 'Enabled' 1
+    & $add 'LowDiskSpace' 'FreeSpaceThresholdGB' 10
+    & $add 'LowDiskSpace' 'MinIntervalHours' 24
+    # 9 - Agent self-update: enabled with the defaults (official GitHub releases, weekly on Tuesday at 12:00, delay up to 120 minutes)
     & $add 'SelfUpdate' 'Enabled' 1
     & $add 'SelfUpdate' 'Source' ''
     & $add 'SelfUpdate' 'TargetVersion' ''
@@ -597,7 +607,7 @@ function Open-Gpedit {
 
 function Invoke-GpeditCaptures {
     Write-Step 'Group Policy editor'
-    # Tree: the WinAutoRepair category with its 8 policies ("Enable automatic maintenance" selected).
+    # Tree: the WinAutoRepair category with its 10 policies ("Enable automatic maintenance" selected).
     try {
         $main = Open-Gpedit -Tag 'tree-nav'
         $hwnd = [IntPtr]$main.Current.NativeWindowHandle
@@ -617,7 +627,11 @@ function Invoke-GpeditCaptures {
     $dialogs = @(
         @{ Tag = 'cleanup'; Policy = 'WAR_Cleanup'; File = 'gpedit-cleanup.png'; Width = 1180 },
         @{ Tag = 'schedule'; Policy = 'WAR_Schedule'; File = 'gpedit-schedule.png'; Width = 1100 },
-        @{ Tag = 'selfupdate'; Policy = 'WAR_SelfUpdate'; File = 'gpedit-selfupdate.png'; Width = 1100 }
+        @{ Tag = 'selfupdate'; Policy = 'WAR_SelfUpdate'; File = 'gpedit-selfupdate.png'; Width = 1100 },
+        @{ Tag = 'safeguards'; Policy = 'WAR_Safeguards'; File = 'gpedit-safeguards.png'; Width = 1100 },
+        @{ Tag = 'useractivity'; Policy = 'WAR_UserActivity'; File = 'gpedit-useractivity.png'; Width = 1100 },
+        @{ Tag = 'repair'; Policy = 'WAR_Repair'; File = 'gpedit-repair.png'; Width = 1100 },
+        @{ Tag = 'lowdiskspace'; Policy = 'WAR_LowDiskSpace'; File = 'gpedit-lowdiskspace.png'; Width = 1100 }
     )
     foreach ($dlg in $dialogs) {
         try {
@@ -772,13 +786,45 @@ function Invoke-ConsoleCaptures {
     Write-Step 'PowerShell console: WinAutoRepair.exe status'
     $done2 = Join-Path $env:TEMP 'war-status.done'
     Remove-Item $done2 -ErrorAction SilentlyContinue
-    $p2 = Start-ConsoleCommand -Arguments 'status' -DoneFile $done2 -Cols 120 -Rows 28
+    $p2 = Start-ConsoleCommand -Arguments 'status' -DoneFile $done2 -Cols 120 -Rows 40
     if ($p2.MainWindowHandle -ne [IntPtr]::Zero) { [void][WarNative]::SetWindowPos($p2.MainWindowHandle, [IntPtr]::Zero, 20, 20, 0, 0, 0x0001 -bor 0x0040) }
     $null = Wait-File -Path $done2 -TimeoutMin 3
     Start-Sleep -Seconds 2
     $p2.Refresh()
     try { Save-Window -Hwnd $p2.MainWindowHandle -Name 'console-status.png' } catch { Write-Host "console-status capture failed: $_"; Save-FullScreen 'console-status-error' }
     try { $p2.Kill() } catch { }
+
+    Write-Step 'PowerShell console: WinAutoRepair.exe history'
+    if (-not (Invoke-OnDemandAudit -TimeoutMin 40)) { Write-Host 'The on-demand audit did not finish in time.' }
+    $done3 = Join-Path $env:TEMP 'war-history.done'
+    Remove-Item $done3 -ErrorAction SilentlyContinue
+    $p3 = Start-ConsoleCommand -Arguments 'history' -DoneFile $done3 -Cols 120 -Rows 14
+    if ($p3.MainWindowHandle -ne [IntPtr]::Zero) { [void][WarNative]::SetWindowPos($p3.MainWindowHandle, [IntPtr]::Zero, 20, 20, 0, 0, 0x0001 -bor 0x0040) }
+    $null = Wait-File -Path $done3 -TimeoutMin 3
+    Start-Sleep -Seconds 2
+    $p3.Refresh()
+    try { Save-Window -Hwnd $p3.MainWindowHandle -Name 'console-history.png' } catch { Write-Host "console-history capture failed: $_"; Save-FullScreen 'console-history-error' }
+    try { $p3.Kill() } catch { }
+}
+
+function Invoke-OnDemandAudit {
+    <# A run token for the service, so the history shows more than the console run. The conditions are ignored: the
+       desktop of the runner is an unlocked session, and "Wait until nobody is using the device" would hold the run back. #>
+    param([int]$TimeoutMin)
+    $key = 'HKLM:\SOFTWARE\Policies\WinAutoRepair\OnDemand'
+    $null = New-Item $key -Force
+    $null = New-ItemProperty $key -Name RunToken -Value 'TICKET-1042' -PropertyType String -Force
+    $null = New-ItemProperty $key -Name Scope -Value 4 -PropertyType DWord -Force
+    $null = New-ItemProperty $key -Name BypassSafeguards -Value 1 -PropertyType DWord -Force
+    $null = New-ItemProperty $key -Name Enabled -Value 1 -PropertyType DWord -Force
+    $deadline = (Get-Date).AddMinutes($TimeoutMin)
+    do {
+        Start-Sleep -Seconds 15
+        $json = & 'C:\Program Files\WinAutoRepair\WinAutoRepair.exe' history --json | Out-String
+        $finished = $json -match '"reason":\s*"OnDemand"'
+    } while (-not $finished -and (Get-Date) -lt $deadline)
+    Remove-Item $key -Recurse -Force
+    return $finished
 }
 
 function Copy-Logs {

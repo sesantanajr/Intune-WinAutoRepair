@@ -1,7 +1,7 @@
 name: Screenshots
 
-# Produces the REAL screenshots used in the README (gpedit.msc with the ADMX, Windows Services, Registry Editor and the
-# PowerShell console of a real maintenance run) plus the real CMTrace log, on a disposable GitHub-hosted runner.
+# Produces the REAL screenshots used in the README and the wiki (gpedit.msc with the ADMX, Windows Services, Registry
+# Editor and the PowerShell console of real maintenance runs) plus the real CMTrace log, on a disposable GitHub-hosted runner.
 on:
   # Re-captured whenever the capture tool or this workflow changes (and on demand)
   push:
@@ -23,18 +23,18 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: Setup .NET 8 SDK
-        uses: actions/setup-dotnet@v4
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.x'
 
       - name: Capture screenshots (UI)
         shell: powershell
         run: .\tools\screenshots\Capture-Screenshots.ps1 -Part Ui -OutDir "$env:RUNNER_TEMP\screens"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: screenshots-ui
@@ -44,20 +44,20 @@ jobs:
     name: Real maintenance run (console + logs)
     if: ${{ inputs.part == '' || inputs.part == 'All' || inputs.part == 'Console' }}
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: Setup .NET 8 SDK
-        uses: actions/setup-dotnet@v4
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.x'
 
       - name: Capture screenshots (console)
         shell: powershell
         run: .\tools\screenshots\Capture-Screenshots.ps1 -Part Console -OutDir "$env:RUNNER_TEMP\screens"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: screenshots-console
