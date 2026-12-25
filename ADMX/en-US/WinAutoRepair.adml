@@ -134,7 +134,7 @@ Disabled or Not configured: every group is on except "Previous Windows installat
 
 Groups:
 - Temporary files: Windows\Temp, Windows\SystemTemp, the Temp folder of every user and of the system service accounts, setup and Chkdsk leftovers.
-- Browser caches: Microsoft Edge, Google Chrome, Brave and Firefox caches (Cache, Code Cache, GPU and shader caches), the new Teams WebView cache and INetCache, for every user. Cookies, passwords, history and extensions are never touched.
+- Browser caches: Microsoft Edge, Google Chrome, Brave and Firefox caches (Cache, Code Cache, GPU and shader caches), the WebView caches of the new Teams and the new Outlook, and INetCache, for every user. Cookies, passwords, history and extensions are never touched.
 - Windows Update files: the update download cache (only when Windows Update is idle and no restart is pending), Delivery Optimization and BranchCache. Also runs DISM /StartComponentCleanup at most once every 7 days.
 - Error reports and logs: Windows Error Reporting queues, crash dumps of every user, minidumps, MEMORY.DMP, live kernel reports, setup and upgrade logs.
 - System caches: thumbnail and icon caches, DirectX and GPU shader caches (NVIDIA, AMD, Intel), Microsoft Defender scan history and RetailDemo content.
