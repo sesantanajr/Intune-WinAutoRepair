@@ -689,23 +689,15 @@ namespace WinAutoRepair.Core.Tests
         }
 
         [Fact]
-        public void The_Agent_Is_One_Program_That_Runs_Natively_On_X64_And_On_Arm64()
+        public void The_Agent_And_Its_Installer_Are_Built_For_X64()
         {
-            string agent = Path.Combine(FindRepoRoot(), "src", "WinAutoRepair.Agent");
-            XElement project = XDocument.Load(Path.Combine(agent, "WinAutoRepair.Agent.csproj")).Root;
-            string Setting(string name) => project.Descendants(name).Select(e => e.Value).SingleOrDefault();
+            string root = FindRepoRoot();
+            string Setting(string file, string name) =>
+                XDocument.Load(Path.Combine(root, file)).Descendants().Where(e => e.Name.LocalName == name).Select(e => e.Value).SingleOrDefault();
 
-            // Code for any processor, and never 32-bit: a 32-bit process would see other folders and registry keys
-            Assert.Equal("AnyCPU", Setting("PlatformTarget"));
-            Assert.Equal("false", Setting("Prefer32Bit"));
-
-            // Windows on Arm runs such a program as emulated x64 unless its manifest says that it also supports arm64
-            XDocument manifest = XDocument.Load(Path.Combine(agent, Setting("ApplicationManifest") ?? "missing.manifest"));
-            XNamespace settings = "http://schemas.microsoft.com/SMI/2024/WindowsSettings";
-            Assert.Equal("amd64 arm64", manifest.Descendants(settings + "supportedArchitectures").Single().Value);
-            // Without this, Windows may guess from the file name that the program is an installer and ask for elevation
-            XNamespace v3 = "urn:schemas-microsoft-com:asm.v3";
-            Assert.Equal("asInvoker", manifest.Descendants(v3 + "requestedExecutionLevel").Single().Attribute("level").Value);
+            // A 64-bit program: a 32-bit process would see other folders and registry keys
+            Assert.Equal("x64", Setting(Path.Combine("src", "WinAutoRepair.Agent", "WinAutoRepair.Agent.csproj"), "PlatformTarget"));
+            Assert.Equal("x64", Setting(Path.Combine("installer", "WinAutoRepair.Installer.wixproj"), "InstallerPlatform"));
         }
 
         [Fact]

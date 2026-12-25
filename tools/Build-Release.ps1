@@ -44,7 +44,7 @@ $outDir = New-Item -ItemType Directory -Path $OutputDirectory -Force
 $versionArgs = @()
 if ($Version) { $versionArgs = @("/p:WarVersion=$Version") }
 
-Write-Host '[1/4] Building WinAutoRepair.Agent (.NET Framework 4.8, x64 and Arm64)...' -ForegroundColor Cyan
+Write-Host '[1/4] Building WinAutoRepair.Agent (net48 x64)...' -ForegroundColor Cyan
 & dotnet build (Join-Path $repoRoot 'src\WinAutoRepair.Agent\WinAutoRepair.Agent.csproj') -c Release -v minimal @versionArgs
 if ($LASTEXITCODE -ne 0) { throw "WinAutoRepair.Agent build failed (exit code $LASTEXITCODE)." }
 

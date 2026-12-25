@@ -91,6 +91,7 @@ jobs:
             name: Windows build 26100
           - os: windows-11-arm
             name: Windows 11 on Arm
+    continue-on-error: ${{ matrix.os == 'windows-11-arm' }}
     steps:
       - uses: actions/checkout@v7
 

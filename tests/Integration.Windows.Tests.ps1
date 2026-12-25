@@ -81,7 +81,7 @@ BeforeAll {
         Get-Process -Id (Get-CimInstance Win32_Service -Filter "Name='WinAutoRepair'").ProcessId
     }
 
-    # The processor type that a process really runs as: 0x8664 is x64 (also when Windows on Arm emulates it), 0xAA64 is Arm64
+    # The processor type that a process runs as: 0x8664 is x64 (also when Windows on Arm emulates it), 0xAA64 is Arm64, 0x014C is 32-bit
     Add-Type -Namespace WarIt -Name Machine -MemberDefinition @'
 [StructLayout(LayoutKind.Sequential)]
 public struct PROCESS_MACHINE_INFORMATION { public ushort ProcessMachine; public ushort Res0; public uint MachineAttributes; }
@@ -332,11 +332,10 @@ Describe 'MSI package and installation' {
         $cpu | Should -BeLessThan 1000
     }
 
-    It 'Runs natively on the processor of the device, not emulated' {
+    It 'Runs as a 64-bit x64 process' {
         $machine = Get-ProcessMachine (Get-AgentProcess)
-        $native = Get-NativeMachine
-        Write-Result 'Processor type of the service' ('0x{0:X4} on Windows for 0x{1:X4} (0x8664 is x64, 0xAA64 is Arm64)' -f $machine, $native)
-        $machine | Should -Be $native
+        Write-Result 'Processor type of the service' ('0x{0:X4} on Windows for 0x{1:X4} (0x8664 is x64, 0xAA64 is Arm64)' -f $machine, (Get-NativeMachine))
+        $machine | Should -Be 0x8664
     }
 }
 
