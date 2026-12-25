@@ -4,7 +4,7 @@
 
 Todas as alterações relevantes deste projeto estão documentadas neste arquivo. O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa o [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
-## [1.2.0] - 2026-12-24
+## [1.2.0] - 2026-12-25
 
 Duas políticas novas, três configurações novas nas que já existiam, um histórico das últimas execuções e a correção de todos os defeitos encontrados em uma revisão completa do agente, dos modelos e dos scripts. O agente continua sendo um programa pequeno em C# sobre o .NET Framework do Windows 11; [o registro da decisão](docs/decisions/0001-csharp-or-rust.pt-BR.md) explica por que ele não foi reescrito em Rust.
 
@@ -26,6 +26,7 @@ Duas políticas novas, três configurações novas nas que já existiam, um hist
 - O `status` mostra o espaço livre, a política de pouco espaço em disco e a última limpeza.
 - A linha `Policy applied` do log também cita as duas políticas novas e o run token; assim, você vê na hora o que uma mudança ligou.
 - O que fazer em mais 12 erros do DISM, no log e no evento 1002.
+- Evento 1024 e uma linha no log quando um erro inesperado encerra o serviço, com o erro e o ponto do código. O Windows inicia o serviço de novo depois de um minuto.
 - O cache web do novo Outlook faz parte dos caches de navegadores.
 
 ### Corrigido
@@ -48,6 +49,7 @@ Duas políticas novas, três configurações novas nas que já existiam, um hist
 - Com o catch-up desligado, uma execução agendada ou verificação de atualização que chegava na hora enquanto o agente estava ocupado com outra execução era descartada como perdida.
 - Um token de execução que ignora as condições esperava atrás de uma execução interrompida que também estava esperando a bateria.
 - O `run` às vezes era recusado porque o serviço estava olhando o bloqueio naquele momento.
+- Um erro enquanto o agente consultava o estado da energia durante uma execução podia encerrar o serviço. Um erro dentro do loop do serviço agora é registrado com o ponto do código.
 
 ### Segurança
 
@@ -59,7 +61,8 @@ Duas políticas novas, três configurações novas nas que já existiam, um hist
 ### Compilação e testes
 
 - O .NET 10 (LTS) substitui o .NET 8, que saiu de suporte em novembro de 2026. Os testes de unidade rodam no .NET Framework 4.8, o mesmo runtime do agente, e no .NET 10.
-- 270 testes de unidade (63 na 1.1.0). Os testes de ponta a ponta também atualizam um dispositivo a partir da 1.1.0 publicada.
+- 275 testes de unidade (63 na 1.1.0). Os testes de ponta a ponta também atualizam um dispositivo a partir da 1.1.0 publicada.
+- Os testes de ponta a ponta conferem que o serviço roda como um processo x64 de 64 bits. Eles também rodam no Windows 11 em Arm, onde o Windows emula x64.
 
 ## [1.1.0] - 2026-12-12
 

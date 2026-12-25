@@ -6,7 +6,7 @@ This document is for contributors. It describes how the code is organized, the r
 
 ## Design rules
 
-- **One platform.** Windows 11 24H2 (build 26100) or later, 64-bit. The MSI launch conditions enforce it; CI checks that the install fails with 1603 on an older build.
+- **One platform.** Windows 11 24H2 (build 26100) or later, x64. The agent is an x64 program in an x64 package. The MSI launch conditions enforce the Windows version; CI checks that the install fails with 1603 on an older build and that the service runs as an x64 process.
 - **Policy is the only interface.** Everything an administrator can change is one of the ten ADMX policies under `HKLM\SOFTWARE\Policies\WinAutoRepair`. Everything else is a constant in `EngineDefaults` (`Constants.cs`).
 - **Silent.** The agent never shows a window, never prompts and never restarts the device.
 - **Safe by default when values are wrong.** Out-of-range numbers are clamped, malformed or missing values fall back to defaults, and **Disabled** behaves like **Not configured**. Two settings fail closed instead, because they decide which code is installed: a malformed update source and a malformed signer thumbprint block every update. `PolicyWarnings` tells the administrator about values that do not do what they seem to.
@@ -57,6 +57,7 @@ This document is for contributors. It describes how the code is organized, the r
 | `RunHistory.cs` | The last ten runs. |
 | `AtomicFile.cs` | Replaces the summary file in one step, so a reader never finds it missing or half written. |
 | `Logging.cs` | `IWarLogger`: the CMTrace log, rotation and the Application event log. |
+| `CrashReport.cs` | What the service writes (log line and event 1024) when an error that nothing caught ends it. |
 | **Updating and removing** | |
 | `SelfUpdate.cs`, `SelfUpdatePlatform.cs` | `SelfUpdateManager` (schedule, retries, state) and the platform parts: `IUpdateTransport` (HTTPS and file copy), `IUpdatePackageVerifier` (hash, Authenticode, MSI properties), `IUpdateInstaller` (`msiexec`). |
 | `UninstallProtection.cs` | Password check for the MSI custom action and the hardening of the policy key. |
@@ -90,6 +91,8 @@ A restart is detected by comparing `ActiveBootId` with the `Id` in the volatile 
 3. Waits until the policy has not changed for 10 seconds. Group Policy and Intune write value by value and may remove everything first.
 4. Asks `SyncPolicyAndEvaluate` for a `PendingCyclePlan`. The order is: resume, repair after a deferred restart, on-demand token, `trigger` request, schedule or catch-up, low disk space. The schedule needs **Enable automatic maintenance** and the last one needs its own policy.
 5. Runs the cycle, unless a condition holds it back. In that case, or without a plan, it asks `SelfUpdateManager.Evaluate` for an update plan, so a run that waits for days does not block the updates.
+
+An error inside a pass is logged once, with its stack, and the next pass goes on. An error that nothing catches, on any thread, ends the process: `CrashReport` writes it to the log and raises event 1024, and the recovery settings of the service start it again after a minute. A cycle that was running is then recorded as failed, like after any other end of the process without a restart of Windows, so a defect cannot repeat the same cycle forever.
 
 A schedule change (detected by `ScheduleFingerprint`) baselines the covered occurrence on the latest past occurrence, so a new schedule never runs retroactively. Occurrences are compared by their local time ("Wednesday 02:00"): the state keeps the UTC time and the offset that was valid then.
 
@@ -126,7 +129,7 @@ The `UpgradeCode` must never change: self-update, the Intune uninstall script an
 ## Tests
 
 - **Unit tests.** `SimulatedDevice` is a device with a clock, power, sessions and disk space that a test can change; `UpdateRig` is the same for the self-update. Tests of the file system, the registry and the log use the real ones, in a folder or key of their own.
-- **End-to-end tests.** CI runs them as SYSTEM on Windows Server 2025 and on Windows 11 on Arm. They install the published previous version, let it update itself to the new build, and then go through cleanup, repair, waiting, resuming, self-update, uninstall protection and removal with the real tools.
+- **End-to-end tests.** CI runs them as SYSTEM on Windows Server 2025 (x64). They also run on Windows 11 on Arm, where Windows emulates x64; a failure there is shown but does not fail the run. They install the published previous version, let it update itself to the new build, and then go through cleanup, repair, waiting, resuming, self-update, uninstall protection and removal with the real tools.
 - **Policy parity.** `CoreAndAdmxTests` fails when the ADMX, the ADML, the schema or the version numbers disagree.
 
 ## Adding a setting

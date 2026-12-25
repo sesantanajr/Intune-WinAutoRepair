@@ -18,7 +18,7 @@ A [wiki](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/pt-BR-Inicio) 
 
 ## Download
 
-Versão 1.2.0 ([o que há de novo](CHANGELOG.pt-BR.md#120---2026-12-24)). Links diretos para os arquivos da versão mais recente:
+Versão 1.2.0 ([o que há de novo](CHANGELOG.pt-BR.md#120---2026-12-25)). Links diretos para os arquivos da versão mais recente:
 
 | Arquivo | Para que serve |
 |---|---|
@@ -34,7 +34,7 @@ Já usa a 1.1.0? A nova versão é instalada por cima da antiga e mantém o agen
 
 ## Requisitos
 
-- Windows 11, versão 24H2 (build 26100) ou posterior, 64 bits. O MSI recusa builds mais antigos com o erro 1603.
+- Windows 11, versão 24H2 (build 26100) ou posterior, 64 bits (x64). O MSI recusa builds mais antigos com o erro 1603.
 - .NET Framework 4.8 ou posterior, que já vem com o Windows 11.
 - Microsoft Intune (aplicativos Win32 e Imported Administrative templates) ou Política de Grupo do Active Directory.
 
@@ -71,7 +71,7 @@ Todas as configurações, nomes de valor, faixas e padrões estão listados em [
 
 ## Como funciona
 
-O serviço lê `HKLM\SOFTWARE\Policies\WinAutoRepair` e aplica uma alteração cerca de 10 segundos depois que o último valor chega, sem reiniciar. Quando chega a hora de uma execução, ele verifica as condições de energia e se alguém está usando o dispositivo, limpa arquivos temporários, caches, dumps e a Lixeira em todos os perfis (sem seguir links), executa os manipuladores da Limpeza de Disco do Windows, repara o repositório de componentes com `DISM /RestoreHealth` e os arquivos do sistema com `SFC /scannow` e, no máximo a cada 7 dias, faz a limpeza do repositório de componentes. Uma reinicialização pendente adia o reparo para depois do próximo boot. Um ciclo interrompido por um desligamento é retomado após a reinicialização e pula as etapas que já foram concluídas. Só um ciclo roda por vez, e `WinAutoRepair.exe history` mostra os dez últimos.
+O serviço lê `HKLM\SOFTWARE\Policies\WinAutoRepair` e aplica uma alteração cerca de 10 segundos depois que o último valor chega, sem reiniciar. Quando chega a hora de uma execução, ele verifica as condições de energia e se alguém está usando o dispositivo, limpa arquivos temporários, caches, dumps e a Lixeira em todos os perfis (sem seguir links), executa os manipuladores da Limpeza de Disco do Windows, repara o repositório de componentes com `DISM /RestoreHealth` e os arquivos do sistema com `SFC /scannow` e, no máximo a cada 7 dias, faz a limpeza do repositório de componentes. Uma reinicialização pendente adia o reparo para depois do próximo boot. Um ciclo interrompido por um desligamento é retomado após a reinicialização e pula as etapas que já foram concluídas. Só um ciclo roda por vez, e `WinAutoRepair.exe history` mostra os dez últimos. Entre duas execuções o serviço descansa: os testes de ponta a ponta medem no máximo 16 ms de processador em um minuto e 17 MB de memória.
 
 ![WinAutoRepair.exe status em um dispositivo](docs/images/screens/console-status.png)
 

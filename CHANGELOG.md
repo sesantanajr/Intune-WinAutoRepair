@@ -4,7 +4,7 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
-## [1.2.0] - 2026-12-24
+## [1.2.0] - 2026-12-25
 
 Two new policies, three new settings in the existing ones, a history of the last runs, and fixes for every defect found in a full review of the agent, the templates and the scripts. The agent stays a small C# program on the .NET Framework of Windows 11; [the decision record](docs/decisions/0001-csharp-or-rust.md) explains why it was not rewritten in Rust.
 
@@ -26,6 +26,7 @@ Two new policies, three new settings in the existing ones, a history of the last
 - `status` shows the free space, the low disk space policy and the last cleanup.
 - The `Policy applied` line of the log also names the two new policies and the run token, so you see at once what a change turned on.
 - What to do for 12 more DISM errors, in the log and in event 1002.
+- Event 1024 and a line in the log when an unexpected error ends the service, with the error and the place in the code. Windows starts the service again after a minute.
 - The web cache of the new Outlook is part of the browser caches.
 
 ### Fixed
@@ -48,6 +49,7 @@ Two new policies, three new settings in the existing ones, a history of the last
 - With catch-up off, a scheduled run or update check that came due while the agent was busy with another run was dropped as missed.
 - A run token that ignores the conditions waited behind an interrupted run that was itself waiting for the battery.
 - `run` was sometimes refused because the service was looking at the lock at that moment.
+- An error while the agent looked at the power state during a run could end the service. An error inside the service loop is now logged with the place in the code.
 
 ### Security
 
@@ -59,7 +61,8 @@ Two new policies, three new settings in the existing ones, a history of the last
 ### Build and tests
 
 - .NET 10 (LTS) replaces .NET 8, which left support in November 2026. The unit tests run on .NET Framework 4.8, the runtime of the agent, and on .NET 10.
-- 270 unit tests (63 in 1.1.0). The end-to-end tests also update a device from the published 1.1.0.
+- 275 unit tests (63 in 1.1.0). The end-to-end tests also update a device from the published 1.1.0.
+- The end-to-end tests check that the service runs as a 64-bit x64 process. They also run on Windows 11 on Arm, where Windows emulates x64.
 
 ## [1.1.0] - 2026-12-12
 

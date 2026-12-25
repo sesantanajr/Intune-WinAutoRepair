@@ -6,7 +6,7 @@ Este documento é para quem contribui com o código. Ele descreve como o código
 
 ## Regras de projeto
 
-- **Uma só plataforma.** Windows 11 24H2 (build 26100) ou posterior, 64 bits. As condições de inicialização do MSI garantem isso; a CI confere que a instalação falha com 1603 em um build mais antigo.
+- **Uma só plataforma.** Windows 11 24H2 (build 26100) ou posterior, x64. O agente é um programa x64 em um pacote x64. As condições de inicialização do MSI garantem a versão do Windows; a CI confere que a instalação falha com 1603 em um build mais antigo e que o serviço roda como um processo x64.
 - **A política é a única interface.** Tudo o que um administrador pode alterar é uma das dez políticas ADMX em `HKLM\SOFTWARE\Policies\WinAutoRepair`. O resto é constante em `EngineDefaults` (`Constants.cs`).
 - **Silencioso.** O agente nunca exibe janela, nunca solicita nada e nunca reinicia o dispositivo.
 - **Seguro por padrão quando os valores estão errados.** Números fora da faixa são ajustados ao limite mais próximo, valores malformados ou ausentes voltam aos padrões e **Disabled** se comporta como **Not configured**. Duas configurações falham fechadas, porque decidem qual código é instalado: uma origem de atualização malformada e um thumbprint de assinatura malformado bloqueiam todas as atualizações. O `PolicyWarnings` avisa o administrador sobre valores que não fazem o que parecem fazer.
@@ -57,6 +57,7 @@ Este documento é para quem contribui com o código. Ele descreve como o código
 | `RunHistory.cs` | As dez últimas execuções. |
 | `AtomicFile.cs` | Substitui o arquivo de resumo de uma só vez, para que ninguém o encontre ausente ou pela metade. |
 | `Logging.cs` | `IWarLogger`: o log em formato CMTrace, a rotação e o log de eventos Application. |
+| `CrashReport.cs` | O que o serviço grava (linha no log e evento 1024) quando um erro que ninguém tratou o encerra. |
 | **Atualizar e remover** | |
 | `SelfUpdate.cs`, `SelfUpdatePlatform.cs` | `SelfUpdateManager` (agendamento, novas tentativas, estado) e as partes de plataforma: `IUpdateTransport` (HTTPS e cópia de arquivo), `IUpdatePackageVerifier` (hash, Authenticode, propriedades do MSI) e `IUpdateInstaller` (`msiexec`). |
 | `UninstallProtection.cs` | Verificação da senha para a ação personalizada do MSI e o hardening da chave de política. |
@@ -90,6 +91,8 @@ O `WinAutoRepairService` executa uma thread de trabalho e uma thread que observa
 3. Espera até a política ficar 10 segundos sem mudar. A Política de Grupo e o Intune gravam valor por valor e podem remover tudo antes.
 4. Pede um `PendingCyclePlan` ao `SyncPolicyAndEvaluate`. A ordem é: retomada, reparo após uma reinicialização adiada, token sob demanda, solicitação `trigger`, agendamento ou recuperação da execução perdida (catch-up), pouco espaço em disco. O agendamento exige **Enable automatic maintenance** e o último exige a política própria dele.
 5. Executa o ciclo, a menos que uma condição o segure. Nesse caso, ou sem um plano, pede um plano de atualização ao `SelfUpdateManager.Evaluate`, então uma execução que espera por dias não bloqueia as atualizações.
+
+Um erro dentro de uma passagem é registrado uma vez, com a pilha de chamadas, e a passagem seguinte continua. Um erro que ninguém trata, em qualquer thread, encerra o processo: o `CrashReport` grava o erro no log e gera o evento 1024, e as configurações de recuperação do serviço o iniciam de novo depois de um minuto. Um ciclo que estava em andamento é então registrado como falho, como depois de qualquer outro encerramento do processo sem reinicialização do Windows; assim, um defeito não repete o mesmo ciclo para sempre.
 
 Uma alteração no agendamento (detectada por `ScheduleFingerprint`) toma a última ocorrência passada como base da ocorrência coberta, então um novo agendamento nunca é executado retroativamente. As ocorrências são comparadas pelo horário local ("quarta-feira 02:00"): o estado guarda o horário UTC e a diferença de fuso que valia naquele momento.
 
@@ -126,7 +129,7 @@ O `UpgradeCode` nunca deve mudar: a autoatualização, o script de desinstalaç�
 ## Testes
 
 - **Testes de unidade.** O `SimulatedDevice` é um dispositivo com relógio, energia, sessões e espaço em disco que um teste pode alterar; o `UpdateRig` é o equivalente para a autoatualização. Os testes do sistema de arquivos, do Registro e do log usam os reais, em uma pasta ou chave própria.
-- **Testes de ponta a ponta.** A CI os executa como SYSTEM no Windows Server 2025 e no Windows 11 em Arm. Eles instalam a versão anterior publicada, deixam que ela se atualize para o novo build e então passam por limpeza, reparo, espera, retomada, autoatualização, proteção de desinstalação e remoção com as ferramentas reais.
+- **Testes de ponta a ponta.** A CI os executa como SYSTEM no Windows Server 2025 (x64). Eles também rodam no Windows 11 em Arm, onde o Windows emula x64; uma falha ali aparece, mas não reprova a execução. Eles instalam a versão anterior publicada, deixam que ela se atualize para o novo build e então passam por limpeza, reparo, espera, retomada, autoatualização, proteção de desinstalação e remoção com as ferramentas reais.
 - **Paridade das políticas.** O `CoreAndAdmxTests` falha quando o ADMX, o ADML, o esquema ou os números de versão divergem.
 
 ## Adicionar uma configuração

@@ -3,7 +3,7 @@
 # 0001: Manter o agente em C#
 
 - **Situação:** aceita
-- **Data:** 2026-12-24, para a versão 1.2.0
+- **Data:** 2026-12-24, para a versão 1.2.0. Revista em 2026-12-25 com a versão pronta; a decisão continua valendo.
 
 ## Pergunta
 
@@ -22,12 +22,13 @@ Um reparo é DISM, SFC e Limpeza de Disco. São programas do Windows, e eles lev
 | O quê | Resultado |
 |---|---|
 | Auditoria de um dispositivo, 13 min 46 s | o DISM levou 12 min 5 s e o SFC 1 min 41 s |
-| Reparo retomado depois de uma interrupção, x64, 6 min 6 s | o próprio agente usou 0,3 s de CPU |
-| O mesmo no Windows 11 on Arm, 13 min 12 s | o próprio agente usou 1,3 s de CPU |
-| Serviço em repouso (1.1.0) | 0 ms de CPU em um minuto; 17 MB de memória privada no x64, 39 MB no Arm |
-| Serviço enquanto uma execução espera pelo usuário (1.2.0) | 0 ms de CPU em um minuto no x64, 31 ms no Arm |
+| Reparo retomado depois de uma interrupção, x64, 6 min 2 s | o próprio agente usou 0,3 s de CPU |
+| O mesmo no Windows 11 em Arm, que emula x64, 12 min 50 s | o próprio agente usou 1,3 s de CPU |
+| Serviço em repouso (1.2.0) | no máximo 16 ms de CPU em um minuto, que é um tique do relógio; 16,9 MB de memória privada no x64, 40,3 MB no Arm |
+| Serviço enquanto uma execução espera pelo usuário (1.2.0) | no máximo 16 ms de CPU em um minuto, no x64 e no Arm |
+| Serviço depois de um reparo (1.2.0) | 22,6 MB de memória privada no x64, 41,4 MB no Arm |
 
-Um serviço em Rust provavelmente precisaria de só alguns megabytes de memória (é uma estimativa, ele não foi construído). Essa economia, entre 10 e 40 MB em um dispositivo com Windows 11, é o único ganho de recursos que se pode esperar.
+Um serviço em Rust provavelmente precisaria de só alguns megabytes de memória (é uma estimativa, ele não foi construído). Essa economia, de uns 15 MB em um dispositivo x64 com Windows 11, é o único ganho de recursos que se pode esperar.
 
 ### Rust não teria evitado os defeitos encontrados
 
@@ -46,13 +47,23 @@ O .NET Framework 4.8 faz parte do Windows 11 e é atualizado pelo Windows Update
 - As versões não são assinadas. Um programa nativo novo, que instala um serviço e exclui arquivos, tem mais chance de ser barrado pela verificação de reputação do antivírus do que o assembly que já está em uso.
 - Os administradores que leem, verificam ou alteram o agente costumam conhecer melhor PowerShell e .NET do que Rust.
 
+### A segunda análise, com a versão pronta
+
+Antes da publicação, a pergunta foi feita mais uma vez, com a versão pronta nas máquinas da CI e com uma busca por qualquer coisa que um programa nativo faria melhor. Três coisas foram testadas e medidas.
+
+- **Repouso.** O serviço usa no máximo um tique do relógio, 16 ms, de CPU em um minuto; ali não há mais o que ganhar. Outra configuração do coletor de lixo (`gcConcurrent` desligado) não fez diferença na memória, 17,8 contra 17,9 MB, e não foi adotada.
+- **Depois de uma execução.** Liberar a memória de uma execução assim que ela termina foi testado. Depois de um reparo, o serviço ficou com 22,4 MB, contra 22,6 MB sem isso: o que sobra é código carregado, não lixo. Não foi adotado.
+- **Arm.** O agente é um programa x64, a plataforma para a qual o projeto é feito. O Windows 11 em Arm emula x64, e ali o serviço precisa de cerca do dobro da memória e de várias vezes o tempo de CPU. Uma compilação de teste do agente para qualquer processador, com um manifesto que lista `arm64` como arquitetura suportada, rodou como processo nativo nos testes de ponta a ponta no Windows 11 em Arm: 16,8 MB em repouso, como no x64, em vez de 39,1 MB. Ou seja, o custo extra em Arm vem da emulação e não do C#, e uma compilação nativa continua possível sem reescrever. A versão 1.2.0 não a inclui.
+
+O que o Rust ainda acrescentaria são uns 15 MB de memória por dispositivo. Do outro lado estão os riscos listados acima, que não mudaram. A decisão continua valendo.
+
 ## Opções
 
 | | C#, .NET Framework 4.8 | Rust | C#, .NET 10 Native AOT |
 |---|---|---|---|
 | Velocidade de uma manutenção | a mesma | a mesma | a mesma |
 | Runtime no dispositivo | parte do Windows 11 | nenhum | nenhum |
-| Memória em repouso | 17 MB no x64, 39 MB no Arm (medido) | alguns MB (estimativa) | menos que hoje (estimativa) |
+| Memória em repouso | 16,9 MB no x64 (medido) | alguns MB (estimativa) | menos que hoje (estimativa) |
 | Segurança de memória | sim, exceto nas chamadas à API do Windows | sim, exceto nas chamadas à API do Windows | sim, exceto nas chamadas à API do Windows |
 | Correções de segurança das bibliotecas | Windows Update | nova versão do agente | nova versão do agente |
 | Código e testes existentes | continuam | reescritos | a maior parte continua, algumas partes mudam |

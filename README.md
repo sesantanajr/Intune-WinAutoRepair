@@ -18,7 +18,7 @@ The [wiki](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki) is the admi
 
 ## Download
 
-Version 1.2.0 ([what is new](CHANGELOG.md#120---2026-12-24)). Direct links to the files of the latest release:
+Version 1.2.0 ([what is new](CHANGELOG.md#120---2026-12-25)). Direct links to the files of the latest release:
 
 | File | What it is for |
 |---|---|
@@ -34,7 +34,7 @@ Already on 1.1.0? The new version installs over the old one and keeps the schedu
 
 ## Requirements
 
-- Windows 11, version 24H2 (build 26100) or later, 64-bit. The MSI refuses older builds with error 1603.
+- Windows 11, version 24H2 (build 26100) or later, 64-bit (x64). The MSI refuses older builds with error 1603.
 - .NET Framework 4.8 or later, which Windows 11 includes.
 - Microsoft Intune (Win32 apps and Imported Administrative templates) or Active Directory Group Policy.
 
@@ -71,7 +71,7 @@ Every setting, value name, range and default is listed in [docs/POLICIES.md](doc
 
 ## How it works
 
-The service reads `HKLM\SOFTWARE\Policies\WinAutoRepair` and applies a change about 10 seconds after the last value arrived, without a restart. When a run is due, it checks the power conditions and whether somebody is using the device, cleans temporary files, caches, dumps and the Recycle Bin in every profile (without following links), runs the Windows Disk Cleanup handlers, repairs the component store with `DISM /RestoreHealth` and the system files with `SFC /scannow`, and every 7 days at most cleans up the component store. A pending restart moves the repair to after the next boot. A cycle interrupted by a shutdown resumes after the restart and skips the steps that were done. Only one cycle runs at a time, and `WinAutoRepair.exe history` shows the last ten.
+The service reads `HKLM\SOFTWARE\Policies\WinAutoRepair` and applies a change about 10 seconds after the last value arrived, without a restart. When a run is due, it checks the power conditions and whether somebody is using the device, cleans temporary files, caches, dumps and the Recycle Bin in every profile (without following links), runs the Windows Disk Cleanup handlers, repairs the component store with `DISM /RestoreHealth` and the system files with `SFC /scannow`, and every 7 days at most cleans up the component store. A pending restart moves the repair to after the next boot. A cycle interrupted by a shutdown resumes after the restart and skips the steps that were done. Only one cycle runs at a time, and `WinAutoRepair.exe history` shows the last ten. Between two runs the service rests: the end-to-end tests measure at most 16 ms of processor time in a minute and 17 MB of memory.
 
 ![WinAutoRepair.exe status on a device](docs/images/screens/console-status.png)
 
