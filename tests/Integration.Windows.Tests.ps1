@@ -72,7 +72,7 @@ BeforeAll {
         return $false
     }
 
-    function Get-History {
+    function Get-RunHistory {
         $runs = (& $ExePath history --json | Out-String) | ConvertFrom-Json
         $runs # one by one: Windows PowerShell passes a converted JSON array on as a single object
     }
@@ -449,8 +449,8 @@ Describe 'Disk cleanup as SYSTEM across user profiles' {
         $json = Get-Content (Join-Path $LogDir 'WinAutoRepair-Summary.json') -Raw -Encoding UTF8 | ConvertFrom-Json
         $json.schemaVersion | Should -Be '1.1'
         @($json.history).Count | Should -Be 2
-        @(Get-History)[0].startedUtc | Should -Be $json.lastRun.startedUtc
-        @(Get-History)[1].mode | Should -Be 'AuditOnly'
+        @(Get-RunHistory)[0].startedUtc | Should -Be $json.lastRun.startedUtc
+        @(Get-RunHistory)[1].mode | Should -Be 'AuditOnly'
         $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
         $json.osVersion | Should -Be ('{0}.{1}.{2}.{3}' -f $cv.CurrentMajorVersionNumber, $cv.CurrentMinorVersionNumber, $cv.CurrentBuildNumber, $cv.UBR)
         ($json.lastRun.steps | Where-Object stepId -eq 'FileCleanup').detail | Should -Match 'profile'
@@ -488,13 +488,13 @@ Describe 'Runs that wait and runs that start by themselves' {
         Set-Pol 'LowDiskSpace' 'FreeSpaceThresholdGB' $threshold
         Set-Pol 'LowDiskSpace' 'MinIntervalHours' 1
         Set-Pol 'LowDiskSpace' 'Enabled' 1
-        Wait-Condition -TimeoutSeconds 1200 -Predicate { @(Get-History)[0].reason -eq 'LowDiskSpace' } | Should -BeTrue
-        $run = @(Get-History)[0]
+        Wait-Condition -TimeoutSeconds 1200 -Predicate { @(Get-RunHistory)[0].reason -eq 'LowDiskSpace' } | Should -BeTrue
+        $run = @(Get-RunHistory)[0]
         $run.result | Should -Be 'Warning'
         $run.summary | Should -Match 'StillLow'
         ($names | ForEach-Object { Get-St $_ }) | Should -Be $before
         Start-Sleep -Seconds 45
-        @(Get-History | Where-Object reason -eq 'LowDiskSpace').Count | Should -Be 1 -Because 'it cleans once per interval'
+        @(Get-RunHistory | Where-Object reason -eq 'LowDiskSpace').Count | Should -Be 1 -Because 'it cleans once per interval'
         Set-Pol 'LowDiskSpace' 'Enabled' 0
     }
 }
@@ -616,7 +616,7 @@ Describe 'Agent self-update from a local source' {
         Wait-UpdatedTo $NextVersion
         (& $ExePath version | Out-String).Trim() | Should -Be $NextVersion
         Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'WinAutoRepair'; Id = 1031 } -MaxEvents 1 | Should -Not -BeNullOrEmpty
-        @(Get-History).Count | Should -BeGreaterThan 5 -Because 'the history survives an update'
+        @(Get-RunHistory).Count | Should -BeGreaterThan 5 -Because 'the history survives an update'
         Get-LogText | Should -Not -Match 'Unhandled error'
     }
 }
