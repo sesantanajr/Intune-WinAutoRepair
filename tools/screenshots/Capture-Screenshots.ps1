@@ -325,6 +325,14 @@ function Set-PaneWidth {
     if ($h -ne [IntPtr]::Zero) { [void][WarNative]::SendMessage($h, 0x0114, [IntPtr]6, [IntPtr]::Zero) } # WM_HSCROLL, SB_LEFT
 }
 
+function Invoke-LineDown {
+    <# Scrolls a list or a tree down by $Lines lines. #>
+    param($Element, [int]$Lines)
+    $h = [IntPtr]$Element.Current.NativeWindowHandle
+    if ($h -eq [IntPtr]::Zero) { return }
+    for ($i = 0; $i -lt $Lines; $i++) { [void][WarNative]::SendMessage($h, 0x0115, [IntPtr]1, [IntPtr]::Zero) } # WM_VSCROLL, SB_LINEDOWN
+}
+
 function Set-ListColumnsAuto {
     param($List, [int]$Columns = 3)
     $h = [IntPtr]$List.Current.NativeWindowHandle
@@ -562,12 +570,14 @@ function Save-PolicyDialog {
     $s = Get-ScreenSize
     $dh = [Math]::Min(1000, $s[1] - 50)
     Set-WindowBox -Hwnd $h -X ([int](($s[0] - $DialogWidth) / 2)) -Y 5 -W $DialogWidth -H $dh
-    $enabled = $null
-    try { $enabled = Wait-Element -Parent $dlg -Name 'Enabled' -ControlType $CT::RadioButton -TimeoutSec 10 } catch { Write-Host "Radio 'Enabled' not found: $_" }
-    if ($enabled) {
-        $sel = Get-Pattern $enabled ([System.Windows.Automation.SelectionItemPattern]::Pattern)
-        if ($sel -and -not $sel.Current.IsSelected) { Write-Host 'Policy not enabled in Registry.pol; clicking Enabled.'; Invoke-Click $enabled }
+    # The picture shows the options of every policy, also of one that is not configured (nothing is saved).
+    # UI Automation exposes the option button as a pane, so it is clicked with a message.
+    try {
+        $enabled = Wait-Element -Parent $dlg -Name 'Enabled' -TimeoutSec 10
+        [void][WarNative]::SendMessage([IntPtr]$enabled.Current.NativeWindowHandle, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) # BM_CLICK
+        Start-Sleep -Seconds 1
     }
+    catch { Write-Host "Option 'Enabled' not found: $_" }
     Write-UiaTree -Element $dlg -Path (Join-Path $DebugDir "$FileName.uia.txt") -MaxDepth 8
     Move-MouseAway
     Save-Window -Hwnd $h -Name $FileName
@@ -669,6 +679,7 @@ function Invoke-ServicesCapture {
             Send-Keys -Hwnd $hwnd -Keys 'WinAutoRepair' -WaitMs 2000
         }
         Set-ListColumnsAuto -List $list -Columns 5
+        Invoke-LineDown -Element $list -Lines 4 # the horizontal scroll bar covers the last row
         Start-Sleep -Seconds 2
         Move-MouseAway
         Save-Window -Hwnd $hwnd -Name 'services-msi.png'
@@ -693,6 +704,7 @@ function Invoke-RegeditCapture {
         try {
             $tree = Wait-Element -Parent $main -ClassName 'SysTreeView32' -TimeoutSec 10
             Set-PaneWidth -Element $tree -Width 400
+            Invoke-LineDown -Element $tree -Lines 12 # shows the subkeys of WinAutoRepair
             $list = Wait-Element -Parent $main -ClassName 'SysListView32' -TimeoutSec 10
             Set-ListColumnsAuto -List $list -Columns 3
         }
