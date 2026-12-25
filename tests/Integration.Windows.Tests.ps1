@@ -81,6 +81,35 @@ BeforeAll {
         Get-Process -Id (Get-CimInstance Win32_Service -Filter "Name='WinAutoRepair'").ProcessId
     }
 
+    # The processor type that a process really runs as: 0x8664 is x64 (also when Windows on Arm emulates it), 0xAA64 is Arm64
+    Add-Type -Namespace WarIt -Name Machine -MemberDefinition @'
+[StructLayout(LayoutKind.Sequential)]
+public struct PROCESS_MACHINE_INFORMATION { public ushort ProcessMachine; public ushort Res0; public uint MachineAttributes; }
+[DllImport("kernel32.dll", SetLastError = true)]
+public static extern bool GetProcessInformation(IntPtr process, int informationClass, out PROCESS_MACHINE_INFORMATION information, int size);
+[DllImport("kernel32.dll", SetLastError = true)]
+public static extern bool IsWow64Process2(IntPtr process, out ushort processMachine, out ushort nativeMachine);
+'@
+
+    function Get-ProcessMachine {
+        param([System.Diagnostics.Process]$Process)
+        $info = New-Object 'WarIt.Machine+PROCESS_MACHINE_INFORMATION'
+        if (-not [WarIt.Machine]::GetProcessInformation($Process.Handle, 9, [ref]$info, 8)) {
+            throw "GetProcessInformation failed with error $([System.Runtime.InteropServices.Marshal]::GetLastWin32Error())."
+        }
+        [int]$info.ProcessMachine
+    }
+
+    # The processor type of Windows itself
+    function Get-NativeMachine {
+        [uint16]$own = 0
+        [uint16]$native = 0
+        if (-not [WarIt.Machine]::IsWow64Process2((Get-Process -Id $PID).Handle, [ref]$own, [ref]$native)) {
+            throw "IsWow64Process2 failed with error $([System.Runtime.InteropServices.Marshal]::GetLastWin32Error())."
+        }
+        [int]$native
+    }
+
     # CPU time that the service uses during the next seconds, in milliseconds
     function Measure-AgentCpu {
         param([int]$Seconds = 30)
@@ -301,6 +330,13 @@ Describe 'MSI package and installation' {
         $p = Get-AgentProcess
         Write-Result 'This version at rest' "CPU $cpu ms per minute, private memory $([math]::Round($p.PrivateMemorySize64 / 1MB, 1)) MB, working set $([math]::Round($p.WorkingSet64 / 1MB, 1)) MB, $($p.Threads.Count) threads"
         $cpu | Should -BeLessThan 1000
+    }
+
+    It 'Runs natively on the processor of the device, not emulated' {
+        $machine = Get-ProcessMachine (Get-AgentProcess)
+        $native = Get-NativeMachine
+        Write-Result 'Processor type of the service' ('0x{0:X4} on Windows for 0x{1:X4} (0x8664 is x64, 0xAA64 is Arm64)' -f $machine, $native)
+        $machine | Should -Be $native
     }
 }
 
