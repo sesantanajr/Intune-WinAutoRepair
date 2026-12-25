@@ -96,7 +96,7 @@ Define quando a manutenção agendada roda. Só vale enquanto **Enable automatic
 
 **Comportamento além do texto de ajuda**
 
-- Uma ocorrência conta como no horário durante os 20 minutos seguintes ao início com atraso aleatório. Depois disso, ela vira um catch-up, que espera o atraso de 5 minutos após o boot (e é ignorado quando tem mais de 30 dias ou quando o catch-up está desligado). Uma execução que esperou porque alguém estava usando o dispositivo continua contando como no horário.
+- Uma ocorrência conta como no horário durante os 20 minutos seguintes ao início com atraso aleatório. Depois disso, ela vira um catch-up, que espera o atraso de 5 minutos após o boot (e é ignorado quando tem mais de 30 dias ou quando o catch-up está desligado). Uma execução que esperou porque alguém estava usando o dispositivo, ou porque o agente estava ocupado com outra execução, continua contando como no horário.
 - Uma execução agendada interrompida por reinicialização, desligamento ou parada do serviço é retomada depois do próximo boot, sob as condições normais.
 - As ocorrências são comparadas pelo horário que mostram no relógio do dispositivo; por isso, uma viagem para outro fuso horário ou o horário de verão nunca repetem uma delas. Um horário que o horário de verão pula é movido para a frente (02:30 vira 03:30). Se o relógio estava adiantado quando uma execução foi registrada, o agendamento continua pelo relógio corrigido depois que o dispositivo fica duas horas ligado com ele.
 

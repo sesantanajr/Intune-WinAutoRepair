@@ -6,9 +6,10 @@
 
 | Versão | Com suporte |
 |---|---|
-| 1.1.x | Sim |
+| 1.2.x | Sim |
+| 1.1.x | Não, atualize para a 1.2 |
 
-As correções de segurança são publicadas como uma nova versão 1.1.x.
+As correções de segurança são publicadas como uma nova versão 1.2.x.
 
 ## Relatar uma vulnerabilidade
 
@@ -22,13 +23,13 @@ O WinAutoRepair é um serviço do Windows que roda como LocalSystem em cada disp
 
 **O que roda como SYSTEM**
 
-- O serviço e as ferramentas que ele inicia pelo caminho completo em `%SystemRoot%\System32`: `dism.exe`, `sfc.exe`, `cleanmgr.exe`, `msiexec.exe` (somente na autoatualização) e `taskkill.exe` (somente quando o Job Object não consegue encerrar uma ferramenta). Os argumentos são passados sem shell. O agente não executa PowerShell.
+- O serviço e as ferramentas que ele inicia pelo caminho completo em `%SystemRoot%\System32`: `dism.exe`, `sfc.exe`, `cleanmgr.exe`, `chkdsk.exe` (somente com **Check the file system first**), `msiexec.exe` (somente na autoatualização) e `taskkill.exe` (somente quando o Job Object não consegue encerrar uma ferramenta). Os argumentos são passados sem shell. O agente não executa PowerShell.
 - As ações personalizadas do MSI `uninstall-check` e `cleanup-uninstall`, como ações adiadas, sem impersonação.
 - O agente não abre nenhuma porta de rede e não envia telemetria.
 
 **Em que ele confia**
 
-- `HKLM\SOFTWARE\Policies\WinAutoRepair`, gravada pelo Intune ou pela Política de Grupo (GPO). Somente SYSTEM e administradores podem gravar nela. Mesmo assim, cada valor é conferido em um esquema: números são ajustados ao limite mais próximo e valores malformados voltam aos padrões.
+- `HKLM\SOFTWARE\Policies\WinAutoRepair`, gravada pelo Intune ou pela Política de Grupo (GPO). Somente SYSTEM e administradores podem gravar nela. Mesmo assim, cada valor é conferido em um esquema: números são ajustados ao limite mais próximo e valores malformados voltam aos padrões. As duas configurações que decidem qual código é instalado são mais rígidas: uma origem de atualização ou um thumbprint de assinatura que não pode estar certo bloqueia todas as atualizações até ser corrigido.
 - `HKLM\SOFTWARE\WinAutoRepair`, a chave de estado do próprio agente, que só SYSTEM e administradores podem gravar.
 - A origem de autoatualização configurada pela política, mas somente para pacotes que passam por todas as verificações abaixo.
 - Nada que venha de perfis de usuário. O limpador trata as pastas graváveis pelo usuário como hostis: nunca segue uma junção (junction) nem um link simbólico e abre, confere e exclui cada arquivo pelo mesmo handle, de modo que um link trocado nesse intervalo não consegue redirecionar a exclusão.
@@ -37,7 +38,8 @@ O WinAutoRepair é um serviço do Windows que roda como LocalSystem em cada disp
 
 - O mutex de execução `Global\WinAutoRepair.Execution` tem uma DACL para SYSTEM e Administrators; um mutex com esse nome criado por outra conta é ignorado, então um usuário padrão não consegue bloquear a manutenção.
 - A DACL do serviço nega o direito de controle definido pelo usuário a logons interativos e de serviço, então somente SYSTEM e administradores conseguem enviar os códigos de controle `trigger` e `update --now`. `run`, `trigger`, `update` e `uninstall-check` terminam com o código de saída 5 quando não estão elevados.
-- `policy`, `status` e os logs nunca exibem a senha de desinstalação.
+- `policy`, `status`, `history` e os logs nunca exibem a senha de desinstalação.
+- Para saber se o dispositivo está em uso, o agente pergunta ao Windows quais sessões estão abertas e desbloqueadas. Ele não registra quem está conectado nem o que a pessoa faz.
 
 **Autoatualização**
 
@@ -50,7 +52,7 @@ A origem da atualização é um caminho de execução de código: o serviço ins
 
 O pacote é baixado para `C:\Program Files\WinAutoRepair\Updates`, pasta em que só SYSTEM e Administrators podem gravar; uma junção no lugar dela é recusada. O Authenticode é verificado com `WinVerifyTrust`, sem verificação de revogação.
 
-Limites: um hash publicado pela mesma origem do MSI não protege contra uma origem comprometida que publica os dois. As versões oficiais não são assinadas com Authenticode; a integridade delas se apoia no SHA-256 da versão, no HTTPS e em quem pode publicar neste repositório. Se isso não for suficiente para você, hospede sua própria origem, fixe uma versão por anel e assine seus próprios builds com um thumbprint fixado.
+Limites: um hash publicado pela mesma origem do MSI não protege contra uma origem comprometida que publica os dois. As versões oficiais não são assinadas com Authenticode; a integridade delas se apoia no SHA-256 da versão, no HTTPS e em quem pode publicar neste repositório. Desde a 1.2.0, cada arquivo da versão também tem um atestado de procedência do build (build provenance attestation), que o vincula ao commit e ao workflow que o geraram. O agente não confere esse atestado; você pode conferir com a CLI do GitHub: `gh attestation verify WinAutoRepair.msi --repo sesantanajr/Intune-WinAutoRepair`. Se isso não for suficiente para você, hospede sua própria origem, fixe uma versão por anel e assine seus próprios builds com um thumbprint fixado.
 
 **A proteção de desinstalação não é um limite de segurança**
 

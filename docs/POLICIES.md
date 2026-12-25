@@ -81,7 +81,7 @@ When scheduled maintenance runs. Used only while "Enable automatic maintenance" 
 
 **Behavior beyond the help text**
 
-- An occurrence counts as on time for 20 minutes after its randomized start. Later than that it is a catch-up, which waits for the 5 minute post-boot delay (and is skipped when it is more than 30 days old or when catch-up is off). A run that waited because somebody was using the device still counts as on time.
+- An occurrence counts as on time for 20 minutes after its randomized start. Later than that it is a catch-up, which waits for the 5 minute post-boot delay (and is skipped when it is more than 30 days old or when catch-up is off). A run that waited because somebody was using the device, or because the agent was busy with another run, still counts as on time.
 - A scheduled run that is interrupted by a restart, shutdown or service stop resumes after the next boot under the normal conditions.
 - Occurrences are compared by the time they show on the clock of the device, so a trip to another time zone or daylight saving never repeats one. A time that daylight saving skips moves forward (02:30 becomes 03:30). When the clock was ahead while a run was recorded, the schedule goes on from the corrected clock after the device has been up with it for two hours.
 

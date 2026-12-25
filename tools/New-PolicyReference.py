@@ -183,7 +183,7 @@ EXTRA_EN = {
         "Group Policy and Intune write a policy value by value, so the service uses a changed policy only after it stayed the same for 10 seconds.",
     ],
     "WAR_Schedule": [
-        "An occurrence counts as on time for 20 minutes after its randomized start. Later than that it is a catch-up, which waits for the 5 minute post-boot delay (and is skipped when it is more than 30 days old or when catch-up is off). A run that waited because somebody was using the device still counts as on time.",
+        "An occurrence counts as on time for 20 minutes after its randomized start. Later than that it is a catch-up, which waits for the 5 minute post-boot delay (and is skipped when it is more than 30 days old or when catch-up is off). A run that waited because somebody was using the device, or because the agent was busy with another run, still counts as on time.",
         "A scheduled run that is interrupted by a restart, shutdown or service stop resumes after the next boot under the normal conditions.",
         "Occurrences are compared by the time they show on the clock of the device, so a trip to another time zone or daylight saving never repeats one. A time that daylight saving skips moves forward (02:30 becomes 03:30). When the clock was ahead while a run was recorded, the schedule goes on from the corrected clock after the device has been up with it for two hours.",
     ],
@@ -239,7 +239,7 @@ EXTRA_PT = {
         "A Política de Grupo e o Intune gravam uma política valor por valor; por isso, o serviço só usa uma política alterada depois que ela fica 10 segundos sem mudar.",
     ],
     "WAR_Schedule": [
-        "Uma ocorrência conta como no horário durante os 20 minutos seguintes ao início com atraso aleatório. Depois disso, ela vira um catch-up, que espera o atraso de 5 minutos após o boot (e é ignorado quando tem mais de 30 dias ou quando o catch-up está desligado). Uma execução que esperou porque alguém estava usando o dispositivo continua contando como no horário.",
+        "Uma ocorrência conta como no horário durante os 20 minutos seguintes ao início com atraso aleatório. Depois disso, ela vira um catch-up, que espera o atraso de 5 minutos após o boot (e é ignorado quando tem mais de 30 dias ou quando o catch-up está desligado). Uma execução que esperou porque alguém estava usando o dispositivo, ou porque o agente estava ocupado com outra execução, continua contando como no horário.",
         "Uma execução agendada interrompida por reinicialização, desligamento ou parada do serviço é retomada depois do próximo boot, sob as condições normais.",
         "As ocorrências são comparadas pelo horário que mostram no relógio do dispositivo; por isso, uma viagem para outro fuso horário ou o horário de verão nunca repetem uma delas. Um horário que o horário de verão pula é movido para a frente (02:30 vira 03:30). Se o relógio estava adiantado quando uma execução foi registrada, o agendamento continua pelo relógio corrigido depois que o dispositivo fica duas horas ligado com ele.",
     ],

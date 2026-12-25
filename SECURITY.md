@@ -6,9 +6,10 @@
 
 | Version | Supported |
 |---|---|
-| 1.1.x | Yes |
+| 1.2.x | Yes |
+| 1.1.x | No, update to 1.2 |
 
-Security fixes are released as a new 1.1.x version.
+Security fixes are released as a new 1.2.x version.
 
 ## Reporting a vulnerability
 
@@ -22,13 +23,13 @@ WinAutoRepair is a Windows service that runs as LocalSystem on every managed dev
 
 **What runs as SYSTEM**
 
-- The service, and the tools it starts by full path from `%SystemRoot%\System32`: `dism.exe`, `sfc.exe`, `cleanmgr.exe`, `msiexec.exe` (self-update only) and `taskkill.exe` (only when the Job Object cannot end a tool). Arguments are passed without a shell. The agent runs no PowerShell.
+- The service, and the tools it starts by full path from `%SystemRoot%\System32`: `dism.exe`, `sfc.exe`, `cleanmgr.exe`, `chkdsk.exe` (only with **Check the file system first**), `msiexec.exe` (self-update only) and `taskkill.exe` (only when the Job Object cannot end a tool). Arguments are passed without a shell. The agent runs no PowerShell.
 - The MSI custom actions `uninstall-check` and `cleanup-uninstall`, as deferred actions without impersonation.
 - The agent opens no network port and sends no telemetry.
 
 **What it trusts**
 
-- `HKLM\SOFTWARE\Policies\WinAutoRepair`, written by Intune or Group Policy. Only SYSTEM and administrators can write it. Every value is still checked against a schema: numbers are clamped, malformed values fall back to defaults.
+- `HKLM\SOFTWARE\Policies\WinAutoRepair`, written by Intune or Group Policy. Only SYSTEM and administrators can write it. Every value is still checked against a schema: numbers are clamped, malformed values fall back to defaults. The two settings that decide which code is installed are stricter: an update source or a signer thumbprint that cannot be right blocks every update until it is corrected.
 - `HKLM\SOFTWARE\WinAutoRepair`, its own state key, writable only by SYSTEM and administrators.
 - The self-update source configured by policy, but only for packages that pass every check below.
 - Nothing from user profiles. The cleaner treats user-writable folders as hostile: it never follows a junction or symbolic link, and opens, checks and deletes each file through the same handle, so a link swapped in between cannot redirect the delete.
@@ -37,7 +38,8 @@ WinAutoRepair is a Windows service that runs as LocalSystem on every managed dev
 
 - The execution mutex `Global\WinAutoRepair.Execution` has a SYSTEM and Administrators DACL; a mutex with that name created by another account is ignored, so a standard user cannot block maintenance.
 - The service DACL denies the user-defined control right to interactive and service logons, so only SYSTEM and administrators can send the `trigger` and `update --now` control codes. `run`, `trigger`, `update` and `uninstall-check` exit with 5 when not elevated.
-- `policy`, `status` and the logs never print the uninstall password.
+- `policy`, `status`, `history` and the logs never print the uninstall password.
+- To know whether the device is in use, the agent asks Windows which sessions are signed in and unlocked. It does not record who is signed in or what they do.
 
 **Self-update**
 
@@ -50,7 +52,7 @@ The update source is a code-execution path: the service installs what it downloa
 
 It is downloaded to `C:\Program Files\WinAutoRepair\Updates`, which only SYSTEM and Administrators can write; a junction in its place is refused. Authenticode is checked with `WinVerifyTrust` without revocation checks.
 
-Limits: a hash published by the same source as the MSI does not protect against a compromised source that publishes both. The official releases are not Authenticode-signed; their integrity rests on the SHA-256 in the release, HTTPS and who can publish to this repository. If that is not enough for you, host your own source, pin a version per ring, and sign your own builds with a pinned thumbprint.
+Limits: a hash published by the same source as the MSI does not protect against a compromised source that publishes both. The official releases are not Authenticode-signed; their integrity rests on the SHA-256 in the release, HTTPS and who can publish to this repository. Since 1.2.0 each release file also has a build provenance attestation, which ties it to the commit and the workflow that built it. The agent does not check it; you can, with the GitHub CLI: `gh attestation verify WinAutoRepair.msi --repo sesantanajr/Intune-WinAutoRepair`. If that is not enough for you, host your own source, pin a version per ring, and sign your own builds with a pinned thumbprint.
 
 **Uninstall protection is not a security boundary**
 

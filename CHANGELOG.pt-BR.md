@@ -4,6 +4,63 @@
 
 Todas as alterações relevantes deste projeto estão documentadas neste arquivo. O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa o [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [1.2.0] - 2026-12-24
+
+Duas políticas novas, três configurações novas nas que já existiam, um histórico das últimas execuções e a correção de todos os defeitos encontrados em uma revisão completa do agente, dos modelos e dos scripts. O agente continua sendo um programa pequeno em C# sobre o .NET Framework do Windows 11; [o registro da decisão](docs/decisions/0001-csharp-or-rust.pt-BR.md) explica por que ele não foi reescrito em Rust.
+
+### Como atualizar a partir da 1.1.0
+
+- Instale o novo MSI por cima do antigo, atualize o aplicativo no Intune ou deixe a **Agent self-update** fazer isso: dispositivos com essa política ativada e sem versão fixada se atualizam sozinhos. O agendamento, o estado e as políticas são mantidos, e nenhuma execução começa por causa da atualização.
+- Os modelos da 1.1 continuam funcionando. Os novos só são necessários para alterar as configurações novas; até lá, o agente usa os padrões delas. O Intune não aceita um ADMX alterado por cima de um já importado: siga [Atualizar os modelos](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/pt-BR-Implantar-com-Intune#atualizar-os-modelos).
+- Duas coisas mudam mesmo sem alterar nenhuma política. Uma execução na tomada agora mantém o dispositivo acordado. E uma origem de atualização que não seja um repositório do GitHub, um endereço HTTPS ou uma pasta falha com o evento 1033, em vez de ser trocada pelo repositório oficial.
+
+### Adicionado
+
+- Política **Wait until nobody is using the device**: uma execução que chegou na hora espera enquanto alguém está com a sessão aberta e desbloqueada e começa quando o dispositivo fica 5 minutos sem uso, ou depois da espera máxima que você definir.
+- Política **Clean up when disk space is low**: uma limpeza fora do agendamento quando o espaço livre da unidade do sistema fica abaixo de um limite. Ela nunca altera o resultado da última manutenção, lido pelos scripts do Intune.
+- **Power and network conditions**: *Keep the device awake during maintenance (on AC power)*, ligada por padrão.
+- **System repair**: *Check the file system first*, que executa o `chkdsk /scan` antes do DISM. Desligada por padrão.
+- **Disk cleanup**: *Never clean these folders or files*, uma lista de caminhos que a limpeza não toca, com curingas e as pastas de cada usuário.
+- `WinAutoRepair.exe history`: as últimas 10 execuções com os resultados, também em JSON e no `WinAutoRepair-Summary.json` (`schemaVersion` 1.1).
+- Avisos, no log e em `WinAutoRepair.exe policy`, sobre configurações que não fazem o que parecem: um token de execução vazio, um caminho relativo, um hash ou thumbprint com tamanho errado, uma origem de atualização com erro de digitação.
+- O `status` mostra o espaço livre, a política de pouco espaço em disco e a última limpeza.
+- A linha `Policy applied` do log também cita as duas políticas novas e o run token; assim, você vê na hora o que uma mudança ligou.
+- O que fazer em mais 12 erros do DISM, no log e no evento 1002.
+- O cache web do novo Outlook faz parte dos caches de navegadores.
+
+### Corrigido
+
+- Uma execução que esperava pela bateria mantinha um núcleo do processador totalmente ocupado até o carregador ser conectado. O serviço agora descansa entre duas verificações.
+- Os resultados do SFC eram lidos pelo texto em inglês ou português. Em outros idiomas, um sistema reparado ou danificado podia aparecer como íntegro. O agente agora usa as mensagens dos arquivos de idioma do próprio dispositivo, e um resultado que ele não reconhece vira um aviso.
+- Arquivos com caminho de mais de 260 caracteres nunca eram limpos.
+- Pastas que continham uma junção ou um link simbólico antigo ficavam para sempre. O próprio link antigo agora é removido; o destino dele continua intocado.
+- Uma pasta vazia recém-criada, que podia ser de um instalador em andamento, era removida. As pastas agora precisam ser mais antigas que a idade mínima dos arquivos, como os arquivos.
+- Um dispositivo que teve o relógio adiantado uma vez parava o agendamento até aquela data. Agora ele continua pelo relógio corrigido.
+- Uma viagem para outro fuso podia repetir uma execução, uma troca de fuso só era percebida depois de reiniciar o serviço, e uma execução em um horário que o horário de verão pula era registrada como perdida.
+- Um ciclo interrompido por uma reinicialização esquecia o que as etapas concluídas tinham encontrado: a segunda passagem do SFC era pulada e o resumo perdia os resultados delas.
+- Uma correção do relógio podia parecer uma reinicialização ou esconder uma. A reinicialização agora é reconhecida por uma chave do Registro que o Windows descarta a cada início.
+- Uma política que a Política de Grupo ou o Intune estava regravando podia ser lida pela metade e cancelar uma execução que já devia começar. O agente agora espera a política ficar 10 segundos sem mudar.
+- Os limites de tempo contavam o período em que o dispositivo estava suspenso; por isso, o DISM ou o SFC podiam ser encerrados logo depois de o dispositivo acordar.
+- Uma origem de reparo terminada em barra invertida quebrava a linha de comando do DISM.
+- Linhas do log podiam se perder quando o serviço e um comando no console gravavam ao mesmo tempo, e o `WinAutoRepair-Summary.json` sumia por um instante enquanto era substituído.
+- O `update --now` esperava atrás de uma manutenção que também estava esperando. O `update --check` cancelava as novas tentativas do serviço e podia excluir o pacote que ele estava instalando.
+- O `status` continuava mostrando um motivo de espera antigo, mostrava uma execução cancelada com o motivo da anterior e dizia *Off* para a proteção de desinstalação quando não tinha permissão para lê-la.
+- Com o catch-up desligado, uma execução agendada ou verificação de atualização que chegava na hora enquanto o agente estava ocupado com outra execução era descartada como perdida.
+- Um token de execução que ignora as condições esperava atrás de uma execução interrompida que também estava esperando a bateria.
+- O `run` às vezes era recusado porque o serviço estava olhando o bloqueio naquele momento.
+
+### Segurança
+
+- Um **Signer certificate thumbprint** que não pode ser um thumbprint agora bloqueia toda atualização até ser corrigido. Até a 1.1.0 ele era ignorado, e o pacote era aceito só pelo hash.
+- Uma origem de atualização com erro de digitação é recusada. Nenhum pacote vem de um lugar que você não escolheu.
+- **Run token** e **Password** são campos obrigatórios nos editores de política; assim, uma senha vazia não pode ser salva por engano.
+- Os arquivos da versão têm um [atestado de procedência da compilação](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations) que os liga ao commit e ao workflow que os gerou.
+
+### Compilação e testes
+
+- O .NET 10 (LTS) substitui o .NET 8, que saiu de suporte em novembro de 2026. Os testes de unidade rodam no .NET Framework 4.8, o mesmo runtime do agente, e no .NET 10.
+- 270 testes de unidade (63 na 1.1.0). Os testes de ponta a ponta também atualizam um dispositivo a partir da 1.1.0 publicada.
+
 ## [1.1.0] - 2026-12-12
 
 Versão pública inicial.
@@ -78,4 +135,5 @@ Versão pública inicial.
 - `tools/Build-Release.ps1` compila o MSI, o pacote `.intunewin` (com um `IntuneWinAppUtil.exe` fixado), os arquivos ZIP, o manifesto de autoatualização e o `SHA256SUMS.txt`.
 - CI no Windows Server 2025 com testes de unidade, PSScriptAnalyzer e testes de ponta a ponta que instalam o MSI e executam reparos reais como SYSTEM.
 
+[1.2.0]: https://github.com/sesantanajr/Intune-WinAutoRepair/releases/tag/v1.2.0
 [1.1.0]: https://github.com/sesantanajr/Intune-WinAutoRepair/releases/tag/v1.1.0

@@ -12,13 +12,13 @@
 
 # Intune-WinAutoRepair
 
-WinAutoRepair is a maintenance agent for Windows 11 that you deploy and configure from Microsoft Intune or Group Policy. It runs as a Windows service under LocalSystem and, on the schedule you set, frees disk space in every user profile, repairs the component store with DISM and the system files with SFC, and reports the result in a CMTrace log, a JSON summary and the Application event log. It never shows a window, never prompts the user and never restarts the device. Eight ADMX policies control everything it does.
+WinAutoRepair is a maintenance agent for Windows 11 that you deploy and configure from Microsoft Intune or Group Policy. It runs as a Windows service under LocalSystem and, on the schedule you set, frees disk space in every user profile, repairs the component store with DISM and the system files with SFC, and reports the result in a CMTrace log, a JSON summary and the Application event log. It never shows a window, never prompts the user and never restarts the device. Ten ADMX policies control everything it does.
 
 The [wiki](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki) is the administrator's manual. This page is a short overview.
 
 ## Download
 
-Version 1.1.0. Direct links to the files of the latest release:
+Version 1.2.0 ([what is new](CHANGELOG.md#120---2026-12-24)). Direct links to the files of the latest release:
 
 | File | What it is for |
 |---|---|
@@ -29,6 +29,8 @@ Version 1.1.0. Direct links to the files of the latest release:
 | [WinAutoRepair-ADMX.zip](https://github.com/sesantanajr/Intune-WinAutoRepair/releases/latest/download/WinAutoRepair-ADMX.zip) | Both template files in central store layout. |
 | [WinAutoRepair-IntuneScripts.zip](https://github.com/sesantanajr/Intune-WinAutoRepair/releases/latest/download/WinAutoRepair-IntuneScripts.zip) | Detection and uninstall scripts for the Win32 app, a Remediations pair and a custom compliance script. |
 | [SHA256SUMS.txt](https://github.com/sesantanajr/Intune-WinAutoRepair/releases/latest/download/SHA256SUMS.txt) | SHA-256 hash of every release file. |
+
+Already on 1.1.0? The new version installs over the old one and keeps the schedule, the state and the policies. The [changelog](CHANGELOG.md#upgrading-from-110) says what to do with the policy templates.
 
 ## Requirements
 
@@ -46,18 +48,22 @@ Version 1.1.0. Direct links to the files of the latest release:
 
 ![The WinAutoRepair settings in an Intune configuration profile](docs/images/intune/15-settings-enabled.png)
 
+*Intune with the templates of version 1.1. Version 1.2 adds two policies to this list.*
+
 The full procedure, with every field of the Win32 app, Remediations and compliance, is in [Getting started](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Getting-Started) and [Deploy with Intune](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Deploy-with-Intune). For Active Directory, see [Deploy with Group Policy](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Deploy-with-Group-Policy).
 
-## The eight policies
+## The ten policies
 
 | Policy | What it controls |
 |---|---|
 | [Enable automatic maintenance](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Policy-Enable-Automatic-Maintenance) | Turns scheduled maintenance on and selects the operation mode: Full, Repair only, Disk cleanup only or Audit only. |
 | [Maintenance schedule](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Policy-Maintenance-Schedule) | Daily, weekly, every two weeks, monthly or every N hours; time, random delay per device and catch-up. |
 | [Run maintenance now (on demand)](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Policy-Run-Maintenance-Now) | One run on the targeted devices for each new run token. |
-| [Power and network conditions](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Policy-Power-and-Network-Conditions) | AC power, minimum battery, Battery Saver and repair downloads on metered networks. |
-| [System repair (DISM and SFC)](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Policy-System-Repair) | A WIM, ESD or folder repair source, and whether DISM may use Windows Update. |
-| [Disk cleanup](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Policy-Disk-Cleanup) | Which cleanup groups run, Recycle Bin retention and the minimum file age. |
+| [Power and network conditions](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Policy-Power-and-Network-Conditions) | AC power, minimum battery, Battery Saver, repair downloads on metered networks, and keeping the device awake during a run. |
+| [Wait until nobody is using the device](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Policy-Wait-for-the-User) | New in 1.2. Holds a run back while somebody is signed in with an unlocked session, up to a longest wait. |
+| [System repair (DISM and SFC)](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Policy-System-Repair) | A WIM, ESD or folder repair source, whether DISM may use Windows Update, and an optional file system check before the repair. |
+| [Disk cleanup](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Policy-Disk-Cleanup) | Which cleanup groups run, Recycle Bin retention, the minimum file age and the folders that are never cleaned. |
+| [Clean up when disk space is low](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Policy-Low-Disk-Space) | New in 1.2. A cleanup outside the schedule when the system drive runs out of space. |
 | [Agent self-update](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Policy-Agent-Self-Update) | Update source, version pin, signer thumbprint and update schedule. |
 | [Uninstall protection](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/Policy-Uninstall-Protection) | A password, or its SHA-256 hash, needed to remove the agent. |
 
@@ -65,11 +71,11 @@ Every setting, value name, range and default is listed in [docs/POLICIES.md](doc
 
 ## How it works
 
-The service reads `HKLM\SOFTWARE\Policies\WinAutoRepair` and reacts to changes within a second. When a run is due, it checks the power conditions, cleans temporary files, caches, dumps and the Recycle Bin in every profile (without following links), runs the Windows Disk Cleanup handlers, repairs the component store with `DISM /RestoreHealth` and the system files with `SFC /scannow`, and every 7 days at most cleans up the component store. A pending restart moves the repair to after the next boot. A cycle interrupted by a shutdown resumes after the restart and skips the steps that were done. Only one cycle runs at a time.
+The service reads `HKLM\SOFTWARE\Policies\WinAutoRepair` and applies a change about 10 seconds after the last value arrived, without a restart. When a run is due, it checks the power conditions and whether somebody is using the device, cleans temporary files, caches, dumps and the Recycle Bin in every profile (without following links), runs the Windows Disk Cleanup handlers, repairs the component store with `DISM /RestoreHealth` and the system files with `SFC /scannow`, and every 7 days at most cleans up the component store. A pending restart moves the repair to after the next boot. A cycle interrupted by a shutdown resumes after the restart and skips the steps that were done. Only one cycle runs at a time, and `WinAutoRepair.exe history` shows the last ten.
 
 ![WinAutoRepair.exe status on a device](docs/images/screens/console-status.png)
 
-Details are in [How it works](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/How-It-Works) and, for contributors, [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Details are in [How it works](https://github.com/sesantanajr/Intune-WinAutoRepair/wiki/How-It-Works) and, for contributors, [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The agent is written in C#; [this record](docs/decisions/0001-csharp-or-rust.md) explains, with measurements, why version 1.2 was not rewritten in Rust.
 
 ## Documentation
 
@@ -82,7 +88,7 @@ Details are in [How it works](https://github.com/sesantanajr/Intune-WinAutoRepai
 
 ## Building
 
-On Windows with the .NET 8 SDK:
+On Windows with the .NET 10 SDK:
 
 ```powershell
 dotnet test WinAutoRepair.sln -c Release
