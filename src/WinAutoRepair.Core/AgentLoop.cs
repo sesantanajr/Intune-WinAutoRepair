@@ -1,5 +1,4 @@
 using System;
-using System.Runtime;
 using System.Threading;
 
 namespace WinAutoRepair.Core
@@ -55,18 +54,6 @@ namespace WinAutoRepair.Core
             return rest > ShortestRest ? rest : ShortestRest;
         }
 
-        /// <summary>
-        /// Gives back what the run used (tool output, lists of files). The service now rests for hours or days and allocates
-        /// too little for the garbage collector to start by itself.
-        /// </summary>
-        private static void ReleaseMemory()
-        {
-            GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
-            GC.Collect();
-        }
-
         private TimeSpan StartWhatIsDue(CancellationToken stop)
         {
             EffectivePolicy policy = _loadPolicy();
@@ -83,10 +70,7 @@ namespace WinAutoRepair.Core
             PendingCyclePlan plan = _orchestrator.SyncPolicyAndEvaluate(policy);
             if (stop.IsCancellationRequested) return Heartbeat;
             if (plan != null && _orchestrator.TryExecuteCycle(policy, plan, stop, out _))
-            {
-                ReleaseMemory();
                 return ShortestRest; // something else may be due by now
-            }
 
             SelfUpdatePlan update = _selfUpdate.Evaluate(policy, ExecutionLock.IsHeldByAnotherProcess());
             if (update != null)

@@ -82,22 +82,6 @@ namespace WinAutoRepair.Core.Tests
         }
 
         [Fact]
-        public void The_Memory_That_A_Run_Used_Is_Given_Back_When_It_Ends()
-        {
-            var d = new Device(_work) { Policies = Device.DailyAtTwo() };
-            d.Live(TimeSpan.FromMinutes(5));
-            WeakReference usedByTheRun = null;
-            d.Tools.OnFileCleanup = () => usedByTheRun = new WeakReference(new byte[200000]);
-            d.Wait(TimeSpan.FromHours(16)); // 02:05: the occurrence is due
-
-            d.Pass();
-
-            // The service now rests for a day and allocates too little for the garbage collector to start by itself
-            Assert.Equal(1, d.CyclesStarted);
-            Assert.False(usedByTheRun.IsAlive);
-        }
-
-        [Fact]
         public void An_Error_In_A_Pass_Is_Logged_Once_With_The_Place_Where_It_Happened()
         {
             var d = new Device(_work) { PolicyError = new InvalidOperationException("the registry is not there") };
