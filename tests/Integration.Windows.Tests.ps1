@@ -296,7 +296,6 @@ Describe 'MSI package and installation' {
 
     It 'Rests while it has nothing to do' {
         Wait-Condition -TimeoutSeconds 60 -Predicate { Get-St 'FirstStartUtc' } | Should -BeTrue
-        (Get-ItemProperty -Path "$StateKey\Session" -ErrorAction SilentlyContinue).Id | Should -Not -BeNullOrEmpty -Because 'it marks this start of Windows'
         Start-Sleep -Seconds 40
         $cpu = Measure-AgentCpu 60
         $p = Get-AgentProcess
@@ -539,6 +538,9 @@ Describe 'Real repair with DISM and SFC, interrupted and resumed' {
         (& powercfg.exe /requests | Out-String) | Should -Not -Match 'WinAutoRepair maintenance is running'
         Wait-Condition -TimeoutSeconds 30 -Predicate { -not (Get-Process dism, DismHost -ErrorAction SilentlyContinue) } | Should -BeTrue
         Get-St 'RunState' | Should -Be 'Interrupted'
+        $session = (Get-ItemProperty -Path "$StateKey\Session").Id
+        $session | Should -Not -BeNullOrEmpty -Because 'it marks this start of Windows'
+        Get-St 'ActiveBootId' | Should -Be $session
         Get-St 'LastRunEndUtc' | Should -Be $prevEnd
         Get-LogText | Should -Match "Shutdown or restart during 'DISM_RestoreHealth'"
         Write-Host "    CBS RebootPending after the stop: $(Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending')"

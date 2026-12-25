@@ -246,19 +246,15 @@ namespace WinAutoRepair.Core
             }
 
             // 3) On-demand run token (works even when scheduled maintenance is not enabled)
-            if (policy.OnDemand.Enabled && !string.IsNullOrWhiteSpace(policy.OnDemand.RunToken))
+            if (HasNewRunToken(policy.OnDemand))
             {
-                string lastToken = _state.GetString("LastProcessedToken", "");
-                if (!string.Equals(policy.OnDemand.RunToken, lastToken, StringComparison.Ordinal))
+                return new PendingCyclePlan
                 {
-                    return new PendingCyclePlan
-                    {
-                        Reason = "OnDemand",
-                        EffectiveMode = policy.OnDemand.Scope,
-                        OnDemandToken = policy.OnDemand.RunToken,
-                        BypassSafeguards = policy.OnDemand.BypassSafeguards
-                    };
-                }
+                    Reason = "OnDemand",
+                    EffectiveMode = policy.OnDemand.Scope,
+                    OnDemandToken = policy.OnDemand.RunToken,
+                    BypassSafeguards = policy.OnDemand.BypassSafeguards
+                };
             }
 
             // 4) Local trigger (WinAutoRepair.exe trigger, Intune remediation)
@@ -275,6 +271,10 @@ namespace WinAutoRepair.Core
             return EvaluateSchedule(policy) ?? EvaluateLowDiskSpace(policy);
         }
 
+        private bool HasNewRunToken(OnDemandPolicy onDemand) =>
+            onDemand.Enabled && !string.IsNullOrWhiteSpace(onDemand.RunToken) &&
+            !string.Equals(onDemand.RunToken, _state.GetString("LastProcessedToken", ""), StringComparison.Ordinal);
+
         /// <summary>The occurrence that is due, also one that was missed while the device was off.</summary>
         private PendingCyclePlan EvaluateSchedule(EffectivePolicy policy)
         {
@@ -287,7 +287,7 @@ namespace WinAutoRepair.Core
                 return null;
 
             bool waitedForUser = WaitedForUser(occurrence.Utc);
-            bool isOnTime = (utcNow - occurrence.DueUtc).TotalMinutes <= EngineDefaults.OnTimeToleranceMinutes;
+            bool isOnTime = _coverage.GetLateness(occurrence).TotalMinutes <= EngineDefaults.OnTimeToleranceMinutes;
             if (!isOnTime)
             {
                 if (!policy.Schedule.CatchUpIfMissed && !waitedForUser)
@@ -428,8 +428,13 @@ namespace WinAutoRepair.Core
             try
             {
                 if (IsHeldBack(policy, plan)) return false;
-                using (policy.Safeguards.KeepAwake ? KeepAwake?.Invoke() : null)
-                    exitCode = ExecuteCycleCore(policy, plan, serviceShutdownCt);
+                _coverage.BeginBusy();
+                try
+                {
+                    using (policy.Safeguards.KeepAwake ? KeepAwake?.Invoke() : null)
+                        exitCode = ExecuteCycleCore(policy, plan, serviceShutdownCt);
+                }
+                finally { _coverage.EndBusy(); }
                 return true;
             }
             finally
@@ -446,9 +451,11 @@ namespace WinAutoRepair.Core
         private bool IsHeldBack(EffectivePolicy policy, PendingCyclePlan plan)
         {
             if (plan.BypassSafeguards) return false;
+            // An urgent run waits for the interrupted or deferred one in front of it, so that one must not wait either
+            if (!plan.FromConsole && policy.OnDemand.BypassSafeguards && HasNewRunToken(policy.OnDemand)) return false;
             PowerSnapshot power = _inspector.GetPowerStatus();
             string reason = PowerGate.Evaluate(policy.Safeguards, power);
-            if (reason == null) return !plan.FromConsole && IsWaitingForUser(policy.UserActivity, plan);
+            if (reason == null) return !plan.FromConsole && IsWaitingForUser(policy, plan);
 
             string next = plan.Reason == "Scheduled" && !policy.Schedule.CatchUpIfMissed && !WaitedForUser(plan.ScheduledOccurrenceUtc)
                 ? $"It starts if the condition clears within {EngineDefaults.OnTimeToleranceMinutes} minutes of the start time (catch-up is off)."
@@ -460,13 +467,21 @@ namespace WinAutoRepair.Core
         /// <summary>An occurrence that waited for the user was not missed: the policy sets how long it may wait.</summary>
         private bool WaitedForUser(DateTime? occurrenceUtc) => occurrenceUtc.HasValue && _state.GetUtcDate("UserWaitOccurrenceUtc") == occurrenceUtc;
 
-        private bool IsWaitingForUser(UserActivityPolicy policy, PendingCyclePlan plan)
+        private bool IsWaitingForUser(EffectivePolicy effective, PendingCyclePlan plan)
         {
+            UserActivityPolicy policy = effective.UserActivity;
             bool inUse = _lastInUse.HasValue && _inspector.Uptime - _lastInUse.Value < TimeSpan.FromMinutes(EngineDefaults.UserAwayMinutes);
             if (!policy.Enabled || !inUse) return false;
 
             DateTime now = _inspector.UtcNow;
-            DateTime since = _state.GetUtcDate("UserWaitSinceUtc") ?? now;
+            DateTime? recorded = _state.GetUtcDate("UserWaitSinceUtc");
+            string waiting = plan.ScheduledOccurrenceUtc.HasValue && !plan.IsResume ? "Schedule" : plan.Reason; // a later occurrence goes on with the wait
+            if (recorded.HasValue && _state.GetString("UserWaitReason", waiting) != waiting)
+            {
+                recorded = null; // that was the wait of another run
+                _state.DeleteValue("LastDeferredReason");
+            }
+            DateTime since = recorded ?? now;
             if (since > now) since = now; // recorded while the clock was ahead
             DateTime latest = since.AddHours(policy.MaxWaitHours);
             if (policy.MaxWaitHours > 0 && now >= latest)
@@ -476,7 +491,10 @@ namespace WinAutoRepair.Core
             }
 
             _state.SetUtcDate("UserWaitSinceUtc", since);
-            _state.SetUtcDate("UserWaitOccurrenceUtc", plan.ScheduledOccurrenceUtc);
+            _state.SetString("UserWaitReason", waiting);
+            // The scheduled run may also be due behind the one that waits
+            DateTime? due = EvaluateSchedule(effective)?.ScheduledOccurrenceUtc;
+            if (due.HasValue) _state.SetUtcDate("UserWaitOccurrenceUtc", due);
             RecordDeferral(plan, "somebody is using the device", "",
                 $"It starts when the device has been left alone for {EngineDefaults.UserAwayMinutes} minutes" +
                 (policy.MaxWaitHours > 0 ? $", or on {_inspector.ToLocal(latest):yyyy-MM-dd HH:mm} at the latest." : "."));

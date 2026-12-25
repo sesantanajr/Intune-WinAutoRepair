@@ -508,7 +508,7 @@ namespace WinAutoRepair.Core
 
             if (utcNow < occurrence.DueUtc) return null;
 
-            bool onTime = (utcNow - occurrence.DueUtc).TotalMinutes <= OnTimeToleranceMinutes;
+            bool onTime = _coverage.GetLateness(occurrence).TotalMinutes <= OnTimeToleranceMinutes;
             if (!onTime && !su.CatchUpIfMissed)
             {
                 _log.Write("SelfUpdate", $"Self-update window of {occurrence.Local:yyyy-MM-dd HH:mm} missed and catch-up disabled. Waiting for the next one.", WarLogSeverity.Warning);

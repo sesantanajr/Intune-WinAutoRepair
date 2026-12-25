@@ -39,6 +39,11 @@ namespace WinAutoRepair.Core
     {
         private static readonly TimeSpan ClockDoubt = TimeSpan.FromDays(1);
         private static readonly TimeSpan ClockTrustedAfter = TimeSpan.FromHours(2);
+        private static readonly TimeSpan BetweenRuns = TimeSpan.FromMinutes(10);
+
+        // One pair for both schedules: a maintenance run also delays the self-update
+        private const string BusySince = "BusySinceUtc";
+        private const string BusyUntil = "BusyUntilUtc";
 
         private readonly IStateStore _state;
         private readonly ISystemInspector _inspector;
@@ -105,6 +110,30 @@ namespace WinAutoRepair.Core
             DateTime utc = _inspector.ToUtc(last.Value);
             return new PendingOccurrence { Local = last.Value, Utc = utc, DueUtc = utc.AddMinutes(Delay(schedule, last.Value)) };
         }
+
+        /// <summary>
+        /// How late the occurrence is. The time that the agent spent on another run does not count: an occurrence that came due
+        /// meanwhile was not missed.
+        /// </summary>
+        public TimeSpan GetLateness(PendingOccurrence occurrence)
+        {
+            DateTime? since = _state.GetUtcDate(BusySince);
+            DateTime? until = _state.GetUtcDate(BusyUntil);
+            DateTime now = _inspector.UtcNow;
+            bool wasBusy = since <= occurrence.DueUtc && occurrence.DueUtc < until && until <= now;
+            return now - (wasBusy ? until.Value : occurrence.DueUtc);
+        }
+
+        /// <summary>A run starts. Runs that follow each other at once are one busy time.</summary>
+        public void BeginBusy()
+        {
+            DateTime now = _inspector.UtcNow;
+            DateTime? until = _state.GetUtcDate(BusyUntil);
+            bool goesOn = until <= now && now - until < BetweenRuns;
+            if (!goesOn || !_state.GetUtcDate(BusySince).HasValue) _state.SetUtcDate(BusySince, now);
+        }
+
+        public void EndBusy() => _state.SetUtcDate(BusyUntil, _inspector.UtcNow);
 
         /// <summary>When the next run starts on this device, with its random delay.</summary>
         public DateTime? GetNextStartLocal(SchedulePolicy schedule)

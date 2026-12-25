@@ -112,6 +112,55 @@ namespace WinAutoRepair.Core.Tests
         }
 
         [Fact]
+        public void An_Urgent_Run_Does_Not_Wait_Behind_An_Interrupted_One()
+        {
+            using var d = DeviceInUse(maxWaitHours: 0);
+            d.Inspector.UserActive = false;
+            using (var stop = new CancellationTokenSource())
+            {
+                d.Tools.OnFileCleanup = stop.Cancel; // Windows restarts during the cleanup
+                d.State.SetInt("PendingServiceTrigger", 1);
+                d.Engine.TryExecuteCycle(d.Policy, d.Engine.SyncPolicyAndEvaluate(d.Policy), stop.Token, out _);
+            }
+            d.Tools.OnFileCleanup = null;
+            d.Restart();
+            d.Inspector.UserActive = true;
+            Assert.Empty(d.Live(TimeSpan.FromMinutes(20)));
+
+            d.Policy.OnDemand.Enabled = true;
+            d.Policy.OnDemand.RunToken = "INC-2";
+            Assert.Empty(d.Live(TimeSpan.FromMinutes(10)));
+            d.Policy.OnDemand.BypassSafeguards = true;
+            Assert.Equal(new[] { "Resume", "OnDemand" }, d.Live(TimeSpan.FromMinutes(10)).Select(r => r.Split(' ')[0]));
+        }
+
+        [Theory]
+        [InlineData("2026-12-08 01:30")] // the other run waits first
+        [InlineData("2026-12-08 03:00")] // the scheduled run waits first
+        public void A_Scheduled_Run_Is_Not_Missed_Because_Another_One_Waits_Too(string triggeredAt)
+        {
+            using var d = DeviceInUse();
+            d.Policy.Schedule.CatchUpIfMissed = false;
+            Assert.Empty(d.Live(SimulatedDevice.Local(triggeredAt) - d.Inspector.LocalNow));
+            d.State.SetInt("PendingServiceTrigger", 1);
+            Assert.Empty(d.Live(TimeSpan.FromHours(4)));
+
+            d.Inspector.UserActive = false;
+            Assert.Equal(new[] { "ServiceTrigger", "Scheduled" }, d.Live(TimeSpan.FromHours(1)).Select(r => r.Split(' ')[0]));
+        }
+
+        [Fact]
+        public void A_Run_Does_Not_Inherit_The_Wait_Of_A_Cleanup()
+        {
+            using var d = DeviceInUse(maxWaitHours: 6);
+            d.SetClock("2026-12-07 21:30");
+            d.Policy.LowDiskSpace.Enabled = true;
+            d.Inspector.FreeBytes = 1;
+
+            Assert.Equal("Scheduled 2026-12-08 08:00", d.Live(TimeSpan.FromHours(11)).First());
+        }
+
+        [Fact]
         public void The_Log_Says_Once_Why_It_Waits_And_Until_When()
         {
             using var d = DeviceInUse();

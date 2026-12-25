@@ -58,6 +58,23 @@ namespace WinAutoRepair.Core.Tests
         }
 
         [Fact]
+        public void A_Check_That_Comes_Due_During_A_Long_Maintenance_Is_Not_Missed()
+        {
+            var rig = new UpdateRig(_work);
+            rig.Policy.SelfUpdate.Schedule.CatchUpIfMissed = false;
+            rig.Inspector.UtcNow = SimulatedDevice.Local("2026-12-08 11:30").ToUniversalTime();
+            rig.Inspector.Uptime = TimeSpan.FromHours(3);
+            SelfUpdateManager service = rig.Manager();
+            Assert.Null(service.Evaluate(rig.Policy, maintenanceBusy: false));
+
+            var tools = new FakeToolExecutor { OnFileCleanup = () => rig.Inspector.UtcNow += TimeSpan.FromHours(3) };
+            var engine = new MaintenanceOrchestrator(rig.State, rig.Inspector, tools, rig.Log, useGlobalMutex: false);
+            engine.TryExecuteCycle(rig.Policy, new PendingCyclePlan { Reason = "ServiceTrigger" }, CancellationToken.None, out _);
+
+            Assert.NotNull(service.Evaluate(rig.Policy, maintenanceBusy: false));
+        }
+
+        [Fact]
         public void A_Retry_Date_From_A_Wrong_Clock_Is_Ignored()
         {
             var rig = new UpdateRig(_work);

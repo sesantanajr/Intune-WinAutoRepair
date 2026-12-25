@@ -67,6 +67,51 @@ namespace WinAutoRepair.Core.Tests
         }
 
         [Fact]
+        public void Maintenance_That_Comes_Due_During_A_Cleanup_Is_Not_Missed()
+        {
+            using var d = FullDevice();
+            d.SetClock("2026-12-08 01:50");
+            d.Policy.Agent.Enabled = true;
+            d.Policy.Schedule.CatchUpIfMissed = false;
+            d.Tools.OnFileCleanup = () => d.Pass(TimeSpan.FromMinutes(50));
+
+            Assert.Equal(new[] { "LowDiskSpace 2026-12-08 02:40", "Scheduled 2026-12-08 03:35" }, d.Live(TimeSpan.FromMinutes(30)));
+        }
+
+        [Fact]
+        public void Maintenance_That_Comes_Due_During_Two_Runs_In_A_Row_Is_Not_Missed()
+        {
+            using var d = FullDevice();
+            d.SetClock("2026-12-08 01:50");
+            d.Policy.Agent.Enabled = true;
+            d.Policy.Schedule.CatchUpIfMissed = false;
+            d.Tools.OnFileCleanup = () =>
+            {
+                d.Pass(TimeSpan.FromMinutes(50));
+                d.Tools.OnFileCleanup = () => d.Pass(TimeSpan.FromMinutes(40));
+                d.State.SetInt("PendingServiceTrigger", 1);
+            };
+
+            Assert.Equal(new[] { "LowDiskSpace", "ServiceTrigger", "Scheduled" }, d.Live(TimeSpan.FromMinutes(30)).Select(r => r.Split(' ')[0]));
+        }
+
+        [Fact]
+        public void Maintenance_That_Was_Held_Back_Long_After_A_Cleanup_Is_Missed()
+        {
+            using var d = FullDevice();
+            d.SetClock("2026-12-08 01:50");
+            d.Policy.Agent.Enabled = true;
+            d.Policy.Schedule.CatchUpIfMissed = false;
+            d.Tools.OnFileCleanup = () =>
+            {
+                d.Pass(TimeSpan.FromMinutes(50));
+                d.Inspector.Power = new PowerSnapshot { HasBattery = true, OnAcPower = false, BatteryPercent = 5 };
+            };
+            Assert.Single(d.Live(TimeSpan.FromMinutes(60)));
+            Assert.Contains(d.Log.Lines, l => l.Contains("was missed and catch-up is off"));
+        }
+
+        [Fact]
         public void It_Does_Not_Hide_The_Result_Of_The_Last_Maintenance()
         {
             using var d = FullDevice();
